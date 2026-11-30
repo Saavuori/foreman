@@ -542,6 +542,32 @@ describe("webhook intake and your own model key", () => {
         expect(steps.some((s: any) => s.kind === "policy" && /Denied/.test(s.title))).toBe(true);
         expect(foreman.mockJira.get("PAY-181")!.fields.comment.comments).toHaveLength(0);
     }, 120_000);
+
+    it("puts an agent's own MCP server behind the guardrails on the real Copilot runtime", async () => {
+        // Foreman's own MCP endpoint stands in for a user's MCP server.
+        await call("secrets.set", { name: "own-mcp-token", secretValue: TOKEN });
+        const spec = {
+            runtime: "copilot",
+            model: "gpt-4o",
+            provider: { type: "openai", baseUrl: `${base}/mock/model/v1` },
+            tools: [],
+            mcpServers: { foreman: { type: "http", url: `${base}/mcp`, headers: { Authorization: "Bearer {{secret:own-mcp-token}}" }, tools: ["setup_status", "agents_list"] } },
+            policy: { autonomy: "act", rules: [{ match: "mcp:foreman-agents_list", action: "deny" }] },
+        };
+        const agent = (await call("agents.create", { name: "Own MCP server", spec })).agent;
+        const run = await call("runs.start", { agentId: agent.id, prompt: "Check the setup.", waitSeconds: 90 });
+        expect(run.error).toBeNull();
+        expect(run.status).toBe("succeeded");
+
+        const steps = (await call("runs.timeline", { runId: run.id })).steps;
+        // The runtime asks before a read-only MCP tool too, and names it `<server>-<tool>` once, so the rule matches.
+        expect(steps.find((s: any) => s.kind === "tool" && s.title === "foreman · setup_status")).toMatchObject({ status: "ok" });
+        expect(steps.find((s: any) => s.kind === "tool" && s.title === "foreman · agents_list").status).toBe("error");
+        expect(steps.find((s: any) => s.kind === "policy" && /Denied/.test(s.title))).toBeTruthy();
+        expect(JSON.stringify(steps)).not.toContain(TOKEN);
+        await call("agents.archive", { agentId: agent.id });
+        await call("secrets.delete", { name: "own-mcp-token" });
+    }, 120_000);
 });
 
 describe("Teams bot", () => {
