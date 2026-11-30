@@ -4,5 +4,5 @@
   "private": true,
   "type": "module",
   "exports": { ".": "./src/index.ts" },
-  "dependencies": { "@foreman/core": "*", "@github/copilot-sdk": "^1.0.31" }
+  "dependencies": { "@foreman/core": "*", "@microsoft/copilot-sdk": "^2.0.4" }
 }

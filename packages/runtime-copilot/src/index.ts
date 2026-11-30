@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { CopilotClient, defineTool, ToolSet, type MCPServerConfig, type PermissionRequest, type SessionConfig } from "@github/copilot-sdk";
+import { CopilotClient, defineTool, RuntimeConnection, ToolSet, type CreateSessionOptions, type MCPServerConfig, type PermissionRequest } from "@microsoft/copilot-sdk";
 import { FOREMAN_TOOLS, type AgentSpec, type AuthorizeRequest, type RuntimeAdapter, type RuntimeExecution, type RuntimeResult } from "@foreman/core";
 
 export interface CopilotRuntimeOptions {
@@ -10,9 +10,8 @@ export interface CopilotRuntimeOptions {
     gitHubToken?: string;
 }
 
-// Streaming deltas would multiply the size of every trace; the complete events carry the same content.
-// The message snapshots repeat the whole conversation on every turn, which the trace already holds.
-const SKIPPED_EVENTS = new Set(["assistant.message_delta", "assistant.reasoning_delta", "assistant.streaming_delta", "tool.execution_partial_result", "model.messages_snapshot", "pending_messages.modified"]);
+// Streaming deltas and tool progress would multiply the size of every trace; the complete events carry the same content.
+const SKIPPED_EVENTS = new Set(["assistant.message_delta", "assistant.reasoning_delta", "assistant.streaming_delta", "assistant.tool_call_delta", "tool.execution_progress", "pending_messages.modified"]);
 
 const BUILT_IN_MCP_SERVERS = ["github-mcp-server"];
 
@@ -26,8 +25,11 @@ export function describePermission(request: PermissionRequest): AuthorizeRequest
             return { kind: "write", toolName: "write", summary: `write: ${r.fileName}`, request };
         case "read":
             return { kind: "read", toolName: "read", summary: `read: ${r.path}`, request };
-        case "mcp":
-            return { kind: "mcp", toolName: `${r.serverName}-${r.toolName}`, summary: `mcp: ${r.serverName} · ${r.toolTitle ?? r.toolName}`, request };
+        case "mcp": {
+            // Policy rules name MCP tools `<server>-<tool>`. SDK 2.x already sends `toolName` in that form.
+            const toolName = String(r.toolName).startsWith(`${r.serverName}-`) ? r.toolName : `${r.serverName}-${r.toolName}`;
+            return { kind: "mcp", toolName, summary: `mcp: ${r.serverName} · ${r.toolTitle ?? r.toolName}`, request };
+        }
         case "url":
             return { kind: "url", toolName: "url", summary: `url: ${r.url ?? r.intention ?? ""}`, request };
         default:
@@ -46,25 +48,36 @@ function mcpServers(spec: AgentSpec, resolve: (text: string) => string): Record<
 }
 
 /** Translate a Foreman agent spec into a Copilot session config. Exported for tests. */
-export function toSessionConfig(spec: AgentSpec, workingDirectory: string, resolveSecrets: (text: string) => string = (text) => text): Omit<SessionConfig, "onPermissionRequest"> {
+export function toSessionConfig(spec: AgentSpec, workingDirectory: string, resolveSecrets: (text: string) => string = (text) => text): CreateSessionOptions {
     // Foreman's own tools are passed separately; only the rest are the runtime's built-ins.
     const own = new Set(FOREMAN_TOOLS.map((t) => t.name));
     return {
         model: spec.model,
-        reasoningEffort: spec.reasoningEffort,
         workingDirectory,
-        streaming: false,
+        events: { streaming: false },
         // The client runs in `mode: "empty"`, so only what the spec names is available.
-        availableTools: new ToolSet().addBuiltIn(spec.tools.filter((t) => !own.has(t))).addMcp("*").addCustom("*"),
+        tools: { availableTools: new ToolSet().addBuiltIn(spec.tools.filter((t) => !own.has(t))).addMcp("*").addCustom("*") },
         systemMessage: spec.instructions ? { mode: "append", content: spec.instructions } : undefined,
-        mcpServers: mcpServers(spec, resolveSecrets),
-        // The runtime adds its own GitHub MCP server, signed in as whoever is logged in on this
-        // machine, and runs its read tools without a permission request — so past Foreman's guardrails.
-        disabledMcpServers: BUILT_IN_MCP_SERVERS.filter((name) => !(name in spec.mcpServers)),
-        // Bring your own key: the session talks to this provider and needs no Copilot subscription.
-        ...(spec.provider ? { provider: { type: spec.provider.type, baseUrl: spec.provider.baseUrl, wireApi: spec.provider.wireApi, apiKey: spec.provider.secretName ? resolveSecrets(`{{secret:${spec.provider.secretName}}}`) : undefined } } : {}),
-        customAgents: spec.subAgents.map((a) => ({ name: a.name, description: a.description, prompt: a.prompt, tools: a.tools ?? null, model: a.model })),
-        sessionLimits: { maxAiCredits: spec.budget.maxAiCredits },
+        mcp: {
+            servers: mcpServers(spec, resolveSecrets),
+            // The runtime adds its own GitHub MCP server, signed in as whoever is logged in on this
+            // machine, and runs its read tools without a permission request — so past Foreman's guardrails.
+            disabledServers: BUILT_IN_MCP_SERVERS.filter((name) => !(name in spec.mcpServers)),
+        },
+        inference: {
+            reasoningEffort: spec.reasoningEffort,
+            // Bring your own key: the session talks to this provider and needs no Copilot subscription.
+            ...(spec.provider
+                ? {
+                      providers: [{ name: "byok", type: spec.provider.type, baseUrl: spec.provider.baseUrl, wireApi: spec.provider.wireApi, apiKey: spec.provider.secretName ? resolveSecrets(`{{secret:${spec.provider.secretName}}}`) : undefined }],
+                      defaultProvider: "byok",
+                  }
+                : {}),
+        },
+        // A provider's models are reachable without a Copilot account only once Copilot's own models are switched off.
+        ...(spec.provider ? { github: { capi: { enabled: false } } } : {}),
+        agents: { definitions: spec.subAgents.map((a) => ({ name: a.name, description: a.description, prompt: a.prompt, tools: a.tools ?? null, model: a.model })) },
+        execution: { limits: { maxAiCredits: spec.budget.maxAiCredits } },
     };
 }
 
@@ -83,9 +96,11 @@ export class CopilotRuntime implements RuntimeAdapter {
             mkdirSync(baseDirectory, { recursive: true });
             const client = new CopilotClient({
                 mode: "empty",
-                baseDirectory,
-                logLevel: "error",
-                ...(this.options.gitHubToken ? { gitHubToken: this.options.gitHubToken, useLoggedInUser: false } : {}),
+                // A child process rather than the SDK's default in-process host, so a fault in the
+                // runtime's native code cannot take Foreman's server down with it.
+                runtime: RuntimeConnection.forSpawnedStdio({ baseDirectory }),
+                observability: { logLevel: "error" },
+                ...(this.options.gitHubToken ? { github: { token: this.options.gitHubToken, useLoggedInUser: false } } : {}),
             });
             await client.start();
             this.client = client;
@@ -119,30 +134,41 @@ export class CopilotRuntime implements RuntimeAdapter {
         const workingDirectory = join(this.options.dataDir, "workspaces", x.run.id);
         mkdirSync(workingDirectory, { recursive: true });
 
+        const config = toSessionConfig(x.spec, workingDirectory, x.resolveSecrets);
+        let forwarding = true;
         const session = await client.createSession({
-            ...toSessionConfig(x.spec, workingDirectory, x.resolveSecrets),
-            // Foreman checks guardrails itself inside `call`, so the runtime must not ask a second time.
-            tools: x.tools.available.map((t) =>
-                defineTool(t.name, {
-                    title: t.title,
-                    description: t.description,
-                    parameters: t.parameters,
-                    skipPermission: true,
-                    handler: async (args: unknown) => {
-                        const reply = await x.tools.call(t.name, args);
-                        if (reply.ok) return reply.content;
-                        // A thrown error reaches the model and the trace only as "Tool execution failed".
-                        return { textResultForLlm: reply.content, resultType: /^Permission denied/.test(reply.content) ? "denied" : "failure", error: reply.content };
-                    },
-                }),
-            ),
-            onPermissionRequest: async (request) => {
-                const verdict = await x.authorize(describePermission(request));
-                return verdict.allowed ? { kind: "approve-once" } : { kind: "reject", feedback: verdict.reason };
+            ...config,
+            tools: {
+                ...config.tools,
+                // Foreman checks guardrails itself inside `call`, so the runtime must not ask a second time.
+                definitions: x.tools.available.map((t) =>
+                    defineTool(t.name, {
+                        title: t.title,
+                        description: t.description,
+                        parameters: t.parameters,
+                        skipPermission: true,
+                        handler: async (args: unknown) => {
+                            const reply = await x.tools.call(t.name, args);
+                            if (reply.ok) return reply.content;
+                            // A thrown error reaches the model and the trace only as "Tool execution failed".
+                            return { textResultForLlm: reply.content, resultType: /^Permission denied/.test(reply.content) ? "denied" : "failure", error: reply.content };
+                        },
+                    }),
+                ),
             },
-        });
-        const unsubscribe = session.on((event) => {
-            if (!SKIPPED_EVENTS.has(event.type)) x.emit(event.type, (event as any).data ?? {});
+            permissions: {
+                onRequest: async (request) => {
+                    const verdict = await x.authorize(describePermission(request));
+                    return verdict.allowed ? { kind: "approve-once" } : { kind: "reject", feedback: verdict.reason };
+                },
+            },
+            events: {
+                ...config.events,
+                // Registered before the session is created, so `session.start` reaches the trace too.
+                onEvent: (event) => {
+                    if (forwarding && !SKIPPED_EVENTS.has(event.type)) x.emit(event.type, (event as any).data ?? {});
+                },
+            },
         });
         const onAbort = () => void session.abort().catch(() => {});
         x.signal.addEventListener("abort", onAbort, { once: true });
@@ -161,7 +187,7 @@ export class CopilotRuntime implements RuntimeAdapter {
             return { output: reply?.data.content ?? "", sessionId: session.sessionId };
         } finally {
             x.signal.removeEventListener("abort", onAbort);
-            unsubscribe();
+            forwarding = false;
             await session.disconnect().catch(() => {});
         }
     }

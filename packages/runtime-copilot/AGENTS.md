@@ -1,7 +1,8 @@
 # packages/runtime-copilot — guide for agents
 
 The adapter that runs Foreman agents on the GitHub Copilot agent runtime through
-`@github/copilot-sdk`. One file: `src/index.ts`. Read the root [AGENTS.md](../../AGENTS.md)
+`@microsoft/copilot-sdk` 2.x. (SDK 1.x was published as `@github/copilot-sdk`; 2.x is only under the
+`@microsoft` name, from the same `github/copilot-sdk` repository.) One file: `src/index.ts`. Read the root [AGENTS.md](../../AGENTS.md)
 and [run-engine.md](../core/docs/run-engine.md) first — the adapter implements the
 `RuntimeAdapter` interface described there.
 
@@ -18,33 +19,45 @@ the Copilot CLI). What remains unverified: a real model provider, and anything t
 Copilot account (model routing with `auto`, built-in tools' names and permission requests).
 
 - Do not make this runtime the default. `simulated` is the default in `AgentSpec` on purpose.
-- The SDK bundles the runtime as a native binary (`@github/copilot-sdk-win32-x64` on this
-  machine). When a type is not enough, the generated RPC types in
-  `node_modules/@github/copilot-sdk/dist/generated/rpc.d.ts` describe what the runtime answers.
+- The SDK bundles the runtime as a native binary (`@microsoft/copilot-sdk-win32-x64` on the
+  maintainer's machine). By default 2.x loads it **into the Node process** over FFI; the adapter
+  asks for `RuntimeConnection.forSpawnedStdio` instead, so the runtime stays a child process as in
+  1.x and a fault in its native code cannot take Foreman's server down. When a type is not enough,
+  the generated types in `node_modules/@microsoft/copilot-sdk/dist/generated/` (`rpc.d.ts`,
+  `session-events.d.ts`) describe what the runtime sends and answers. The SDK's README in
+  `node_modules/@microsoft/copilot-sdk/README.md` is the reference for options.
 
 ## What the spikes established
 
-`spike/spike.mjs` (sign-in), `spike/byok.mjs` (own key), `spike/mcp-permissions.mjs` (MCP).
+`spike/spike.mjs` (sign-in), `spike/byok.mjs` (own key), `spike/mcp-permissions.mjs` (MCP) were
+run on SDK 1.0.31 and still use its option names; `spike/mcp-permissions-2.mjs` is the MCP spike
+on 2.x.
 
 - The client is created with `mode: "empty"`, so a session has **no tools unless the spec names
   them**. Empty mode requires `baseDirectory`; Foreman uses `<dataDir>/copilot-home`.
-- A session's `sessionLimits.maxAiCredits` must be at least 30, which is why
+- A session's `execution.limits.maxAiCredits` must be at least 30, which is why
   `AgentSpec.budget.maxAiCredits` has that minimum.
 - Being signed in to GitHub is not enough; `status()` also lists models to detect an account
   without Copilot access and reports the 403 in plain words.
-- With `provider` set, a session runs with **no Copilot access at all**: the runtime calls the
-  provider's `chat/completions` (non-streaming, since `streaming: false`), offers Foreman's
-  tools as functions, and reports `assistant.usage` with cost 0.
+- With a provider set (`inference.providers` plus `defaultProvider`, and `github.capi.enabled:
+  false`, which 2.x requires before it uses a provider for an unqualified model id), a session runs
+  with **no Copilot access at all**: the runtime calls the provider's `chat/completions`
+  (non-streaming, since `events.streaming: false`), offers Foreman's tools as functions, and
+  reports `assistant.usage` with cost 0.
 - **The runtime adds its own `github-mcp-server`**, signed in as whoever is logged in on the
   machine (the `gh` CLI user). Its read tools ran **without any permission request**, so past
   Foreman's guardrails, and reached api.github.com. The adapter therefore always passes
-  `disabledMcpServers: ["github-mcp-server"]` (unless the spec defines a server of that name).
-  A test asserts no GitHub tool appears in the trace.
-- **An agent's own MCP servers are filtered out** when there is no Copilot account behind the
-  session: `session.rpc.mcp.list()` reports them under `filteredServers` with
-  `mcp3pEnabled: false` ("third-party MCP servers are policy-enabled"). So it is still unknown
-  whether the runtime asks permission before a *read-only* tool of a user's MCP server. Find out
-  before relying on MCP guardrails with a Copilot account (re-run `spike/mcp-permissions.mjs`).
+  `mcp.disabledServers: ["github-mcp-server"]` (unless the spec defines a server of that name).
+  A test asserts no GitHub tool appears in the trace; on 2.x `session.rpc.mcp.list()` reports it
+  as `disabled`.
+- **An agent's own MCP servers load on 2.x without a Copilot account.** (1.x filtered them out
+  with `mcp3pEnabled: false`.) On 2.x with a provider, the runtime **asks permission before every
+  MCP tool call, read-only ones included** (`spike/mcp-permissions-2.mjs`), and the request's
+  `toolName` is already `<server>-<tool>`; `describePermission` must not add the server name
+  again, or rules such as `mcp:<key>-<tool>` stop matching and the call falls through to the
+  autonomy preset. A test ("puts an agent's own MCP server behind the guardrails") covers both,
+  with Foreman's own `/mcp` endpoint as the server. Still unchecked: the same with a Copilot
+  account behind the session.
 - A tool handler that **throws** reaches the model and the trace only as "Tool execution
   failed". Foreman's tools therefore return `{ textResultForLlm, resultType: "failure" |
   "denied", error }` so the reason (a denial by policy, Jira unreachable) is visible.
@@ -53,32 +66,40 @@ Copilot account (model routing with `auto`, built-in tools' names and permission
 
 | AgentSpec | Session config |
 |---|---|
-| `model`, `reasoningEffort` | same |
+SDK 2.x groups session options (`tools.*`, `inference.*`, `mcp.*`, `agents.*` …); `model`,
+`workingDirectory` and `systemMessage` stay at the top.
+
+| AgentSpec | Session config |
+|---|---|
+| `model` | `model` |
+| `reasoningEffort` | `inference.reasoningEffort` |
 | `instructions` | `systemMessage: { mode: "append", content }` |
-| `tools` (minus Foreman's own tool names) | `availableTools: new ToolSet().addBuiltIn(...).addMcp("*").addCustom("*")` |
-| `mcpServers` | `mcpServers`, with `{{secret:NAME}}` in `env` / `headers` resolved here |
-| `subAgents` | `customAgents` |
-| `budget.maxAiCredits` | `sessionLimits.maxAiCredits` |
+| `tools` (minus Foreman's own tool names) | `tools.availableTools: new ToolSet().addBuiltIn(...).addMcp("*").addCustom("*")` |
+| `mcpServers` | `mcp.servers`, with `{{secret:NAME}}` in `env` / `headers` resolved here |
+| `subAgents` | `agents.definitions` |
+| `budget.maxAiCredits` | `execution.limits.maxAiCredits` |
 | `outputSchema` | `responseSchema` on the message |
-| `provider` (`type`, `baseUrl`, `wireApi`, `secretName`) | `provider`, with the key resolved from the vault here |
-| — | `disabledMcpServers: ["github-mcp-server"]`, always |
+| `provider` (`type`, `baseUrl`, `wireApi`, `secretName`) | `inference.providers: [{ name: "byok", … }]`, `inference.defaultProvider: "byok"`, `github.capi.enabled: false`; the key is resolved from the vault here |
+| — | `mcp.disabledServers: ["github-mcp-server"]`, always |
+| — | `events.streaming: false` |
 
 `toSessionConfig` is exported so it can be tested without a Copilot account.
 
 ## How a run executes (`execute`)
 
-1. One shared `CopilotClient`, started lazily.
+1. One shared `CopilotClient` (`mode: "empty"`, runtime as a child process), started lazily.
 2. A working directory per run: `<dataDir>/workspaces/<runId>`.
 3. `createSession` with:
-   - `onPermissionRequest` → `describePermission` turns the SDK's request into Foreman's
+   - `permissions.onRequest` → `describePermission` turns the SDK's request into Foreman's
      `{ kind, toolName, summary }`, then `x.authorize` decides. Allowed →
      `{ kind: "approve-once" }`; refused → `{ kind: "reject", feedback: reason }`.
-   - `tools` → Foreman's own tools from `x.tools.available`, each defined with `defineTool` and
+   - `tools.definitions` → Foreman's own tools from `x.tools.available`, each defined with `defineTool` and
      `skipPermission: true`, because `x.tools.call` already runs the guardrail check. Do not
      remove `skipPermission` without also removing the check, or people are asked twice.
-4. Every session event is forwarded to `x.emit`, except streaming deltas and the per-turn
-   message snapshots (`SKIPPED_EVENTS`), which would multiply the size of a trace without adding
-   content. A real session emits many more event types than the timeline shows (`model.*`,
+4. Every session event is forwarded to `x.emit` through `events.onEvent`, which is registered
+   before the session is created so `session.start` reaches the trace too. Streaming deltas and
+   tool progress (`SKIPPED_EVENTS`) are left out; they would multiply the size of a trace without
+   adding content. Forwarding stops when the run ends. A real session emits many more event types than the timeline shows (`model.*`,
    `session.*`, `instruction.update` …); they are kept in the raw events.
 5. `sendAndWait` with `source: "automation-<kind>"`, so the runtime knows the prompt did not
    come from a person at a keyboard.
@@ -87,9 +108,9 @@ Copilot account (model routing with `auto`, built-in tools' names and permission
 ## Rules
 
 - **Every action is authorised.** Anything the runtime can do with a side effect must reach
-  `x.authorize` — through `onPermissionRequest` or through `x.tools.call`. Never return
+  `x.authorize` — through `permissions.onRequest` or through `x.tools.call`. Never return
   `approve-once` unconditionally, and never use the SDK's `approveAll`. Anything the runtime
-  brings that bypasses `onPermissionRequest` (its GitHub MCP server) stays disabled.
+  brings that bypasses `permissions.onRequest` (its GitHub MCP server) stays disabled.
 - **Secrets are resolved late and never emitted.** Use `resolveSecrets` when building the
   session config, not earlier, and do not put the result in an event or a log line.
 - **Event names pass through unchanged.** `packages/core/src/timeline.ts` and the usage

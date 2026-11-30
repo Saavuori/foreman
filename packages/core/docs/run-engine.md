@@ -89,8 +89,8 @@ shell would act on (`& | ; < > $` …) is refused before the policy check, becau
 The run's `run_started` event lists the connections used and any `missingConnections`
 (deleted since the agent was saved); those are left out of the run rather than failing it.
 
-MCP connections still need the Copilot runtime with a Copilot account to load, like any MCP
-server. `connections.test` starts one through `ForemanOptions.probeMcp` (from `apps/server`).
+MCP connections need the Copilot runtime to load, like any MCP server; since SDK 2.x they load
+on an agent's own model key too, without a Copilot account. `connections.test` starts one through `ForemanOptions.probeMcp` (from `apps/server`).
 
 ## Writing a runtime (`runtime.ts`)
 
