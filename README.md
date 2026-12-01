@@ -133,7 +133,7 @@ studio's Tools section. A change to a connection reaches every agent that uses i
 
 - **Presets** for Jira (Foreman's own tools), Confluence Data Center and Cloud (the
   `mcp-atlassian` MCP server), the Azure CLI, the Power Platform CLI (`pac`), the Azure MCP
-  server, and any other command-line tool or MCP server. Tokens typed into a preset go straight
+  server, Power Automate flows, and any other command-line tool or MCP server. Tokens typed into a preset go straight
   into the encrypted vault. For administering a Power Platform tenant, prefer the dedicated tools
   below: they have per-agent identities and protected environments, which `pac` cannot give.
 - **Rules per connection.** For a command line, word patterns: the Azure CLI preset allows
@@ -143,6 +143,11 @@ studio's Tools section. A change to a connection reaches every agent that uses i
   simulator and your own model key), each command is checked against the rules and shown in the
   trace, and a connection can have its own sign-in: the Azure CLI preset can keep a separate
   `az login` per connection.
+- **Power Automate flows as tools.** *Post to Teams* lets an agent post a message (Foreman builds
+  the card, so an agent cannot add buttons), *Ask a person in Teams* waits for an answer, and
+  *Other Power Automate flow* calls any flow with an HTTP trigger — you say what the agent fills
+  in and whether calling it changes or deletes something, and the guardrails decide from that. The
+  flow's address is kept in the vault; the agent never sees it.
 - **Test** runs a harmless command (`az account show`, `pac org who`) or starts the MCP server and
   lists its tools.
 
@@ -192,20 +197,22 @@ or environment value. Notification channel addresses are encrypted the same way.
 Approvals, failed and finished tickets, tickets waiting too long, Jira outages and a daily digest
 all land in the in-app **inbox**. Rules decide which of them also go to a **channel**:
 
-- **Teams** — paste the address of a Teams *Workflows* webhook ("When a Teams webhook request is
-  received"). Foreman posts Adaptive Cards with buttons that open Foreman and Jira.
-- **Teams bot** — with an Azure Bot registration, approvals and questions arrive as cards with
-  working **Approve**, **Deny** and answer buttons. A press is checked against Microsoft's signed
-  token, decided as that Teams user (and audited so), and the card updates in place — also when
-  the decision is made in Foreman instead. An optional list of approvers limits who may decide.
+- **Teams (Power Automate)** — paste the HTTP URL of a Power Automate flow built from Foreman's
+  "notify and ask" template. Approvals and questions arrive with working **Approve**, **Deny** and
+  answer buttons; the flow waits for a person and hands the answer back when Foreman checks, and
+  the decision is recorded as that Teams user (and audited so). Foreman always makes the call, so
+  it needs no public address and no bot registration. An optional list of approvers limits who
+  may decide. Needs Power Automate Premium for the HTTP trigger.
+- **Teams webhook** — the address of a Teams *Workflows* webhook ("When a Teams webhook request is
+  received"). Cards with buttons that open Foreman and Jira; no premium licence.
 - **Teams preview** — a built-in stand-in that renders the same cards, so rules and card design can
-  be tested without a tenant. With the bot in mock mode, its buttons work here too, through the
-  same signed path as real Teams.
+  be tested without a tenant. Practice flows (a button when adding a channel) post here, and their
+  buttons work, through the same polling path as a real flow.
 - **Webhook** — plain JSON to any URL.
 
 Every delivery is logged with its result; failures are retried twice.
 
-![Teams preview: an "Approval needed" card from the bot with Approve and Deny buttons, above "Ticket failed" cards from the Workflows webhook](docs/screenshots/teams-preview.png)
+![Teams preview: "Approval needed" cards from a Power Automate flow with Approve and Deny buttons, and one already answered](docs/screenshots/teams-preview.png)
 
 Jira can also call Foreman: give Jira the address under Work → Routing & intake → Instant pickup
 as a webhook, and new tickets are picked up at once instead of at the next check.

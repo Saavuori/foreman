@@ -75,29 +75,8 @@ export async function buildApp(options: AppOptions): Promise<{ app: FastifyInsta
         return reply.code(202).send(foreman.work.nudge());
     });
 
-    // ── Teams bot messaging endpoint: authenticated by the Bot Framework's signed token, checked in core ──
-    app.post("/hooks/teams/messages", async (req, reply) => {
-        const { status, body } = await foreman.bot.receive(req.headers.authorization, (req.body ?? {}) as any);
-        return reply.code(status).send(body);
-    });
-
-    // ── Mock Bot Framework (unauthenticated discovery, like Microsoft's; the connector checks its own tokens) ──
-    const { mockBot } = foreman;
+    // Mock sign-in endpoints take forms, as Microsoft Entra's do.
     app.addContentTypeParser("application/x-www-form-urlencoded", { parseAs: "string" }, (_req, body, done) => done(null, Object.fromEntries(new URLSearchParams(String(body)))));
-    app.get("/mock/botframework/openid", async () => mockBot.openIdDocument());
-    app.get("/mock/botframework/keys", async () => mockBot.keys());
-    app.post<{ Body: Record<string, string> }>("/mock/botframework/login/:tenant/oauth2/v2.0/token", async (req, reply) => {
-        const token = mockBot.issueToken(req.body?.client_id ?? "", req.body?.client_secret ?? "");
-        return token ?? reply.code(401).send({ error: "invalid_client", error_description: "Mock Bot Framework: wrong app ID or client secret" });
-    });
-    app.post<{ Params: { conversation: string } }>("/mock/botframework/v3/conversations/:conversation/activities", async (req, reply) => {
-        if (!mockBot.authorised(req.headers.authorization)) return reply.code(401).send({ error: { code: "Unauthorized", message: "Mock Bot Framework: missing or unknown token" } });
-        return mockBot.receive(req.params.conversation, req.body);
-    });
-    app.put<{ Params: { conversation: string; id: string } }>("/mock/botframework/v3/conversations/:conversation/activities/:id", async (req, reply) => {
-        if (!mockBot.authorised(req.headers.authorization)) return reply.code(401).send({ error: { code: "Unauthorized", message: "Mock Bot Framework: missing or unknown token" } });
-        return mockBot.receive(req.params.conversation, req.body, req.params.id) ?? reply.code(404).send({ error: { code: "NotFound", message: "No such message" } });
-    });
 
     // ── Mock model: an OpenAI-compatible endpoint that needs no key (unauthenticated, like the other mocks) ──
     app.post("/mock/model/v1/chat/completions", async (req, reply) => {
@@ -177,6 +156,16 @@ ${f.comment.comments.map((c) => `<div style="border-left:3px solid #d5dbe1;paddi
         const url = new URL(req.url, "http://local");
         const origin = `${req.protocol}://${req.headers.host}/mock/powerplatform`;
         const res = foreman.powerPlatform.mock.handle({ method: req.method, origin, path: url.pathname.slice("/mock/powerplatform".length), query: url.searchParams, headers: req.headers as Record<string, string | undefined>, body: req.body });
+        reply.code(res.status).headers(res.headers ?? {});
+        return res.body === undefined || res.status === 204 ? reply.send() : reply.send(res.body);
+    });
+
+    // ── Practice Power Automate: flow triggers, status addresses and sign-in (unauthenticated, like the other mocks;
+    //    the flows check their own signatures). Foreman itself calls it in-process; this serves the same flows over HTTP. ──
+    app.all("/mock/flow/*", async (req, reply) => {
+        const url = new URL(req.url, "http://local");
+        const origin = `${req.protocol}://${req.headers.host}/mock/flow`;
+        const res = foreman.flows.mock.handle({ method: req.method, origin, path: url.pathname.slice("/mock/flow".length), query: url.searchParams, headers: req.headers as Record<string, string | undefined>, body: req.body });
         reply.code(res.status).headers(res.headers ?? {});
         return res.body === undefined || res.status === 204 ? reply.send() : reply.send(res.body);
     });

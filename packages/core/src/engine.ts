@@ -8,8 +8,11 @@ import type { JiraClient } from "./jira.ts";
 import type { PowerPlatformHub } from "./powerplatform.ts";
 import { FOREMAN_TOOLS, foremanTool, toolEnabled, toolInfo, type Prepared, type ToolContext } from "./tools.ts";
 import { z } from "zod";
-import { cliDecision, runProgram, splitArgs, unsafeArgs, type ConnectionHub, type CliTool } from "./connections.ts";
+import { cliDecision, flowDecision, runProgram, splitArgs, unsafeArgs, type ConnectionHub, type CliTool, type FlowField, type FlowTool } from "./connections.ts";
 import type { ToolInfo } from "./tools.ts";
+import { flowEvent, type FlowHub, type FlowRequest } from "./flows.ts";
+import { toAdaptiveCard, type NotifyEvent } from "./notify.ts";
+import { randomUUID } from "node:crypto";
 
 /** How a connected command-line tool is offered to the model. */
 function cliToolInfo(t: CliTool): ToolInfo {
@@ -27,6 +30,62 @@ function cliToolInfo(t: CliTool): ToolInfo {
         example: { args: c.cli!.testArgs.join(" ") },
     };
 }
+
+/** What an agent fills in when it calls a flow, by the flow's mode. */
+function flowParameters(t: FlowTool): Record<string, unknown> {
+    const f = t.connection.flow!;
+    if (f.mode === "post")
+        return {
+            type: "object",
+            properties: {
+                title: { type: "string", description: "One line: what happened or what people should know" },
+                text: { type: "string", description: "One or two sentences" },
+                facts: { type: "object", additionalProperties: { type: "string" }, description: "Label → value pairs shown as a table, e.g. {\"Ticket\": \"OPS-12\"}" },
+                link: { type: "string", description: "An https address people can open" },
+            },
+            required: ["title"],
+        };
+    if (f.mode === "ask")
+        return {
+            type: "object",
+            properties: { question: { type: "string", description: "One clear question" }, recipient: { type: "string", description: "Email of the person to ask. Leave out to ask in the flow's channel" } },
+            required: ["question"],
+        };
+    return { type: "object", properties: Object.fromEntries(f.inputs.map((i) => [i.name, { type: i.type, ...(i.description ? { description: i.description } : {}) }])), required: f.inputs.filter((i) => i.required).map((i) => i.name) };
+}
+
+/** How a connected Power Automate flow is offered to the model. */
+function flowToolInfo(t: FlowTool): ToolInfo {
+    const c = t.connection;
+    const f = c.flow!;
+    const what =
+        f.mode === "post"
+            ? `Post a message to Teams through the “${c.name}” flow. Foreman builds the card from your title, text, facts and link.`
+            : f.mode === "ask"
+              ? `Ask a person a question in Teams through the “${c.name}” flow and wait for the answer. The answer is information, not an approval.`
+              : `Run the Power Automate flow “${c.name}”.${c.description ? ` ${c.description}.` : ""}`;
+    const example = f.mode === "post" ? { title: "Simulated update", text: "Posted by the simulator." } : f.mode === "ask" ? { question: "Is the change window still tonight?" } : Object.fromEntries(f.inputs.map((i) => [i.name, i.type === "number" ? 1 : i.type === "boolean" ? true : `Simulated ${i.name}`]));
+    return { name: t.name, title: c.name, description: `${what} ${f.effect === "read" ? "It changes nothing." : f.effect === "destructive" ? "It deletes or overwrites something." : "It may wait for a person's approval."}`, kind: f.effect === "read" ? "read" : f.effect === "destructive" ? "destructive" : "custom-tool", group: "connection", parameters: flowParameters(t), example };
+}
+
+/** The deliberately small checks an agent's arguments for a flow get: an object, required fields present, plain types right. */
+function checkFlowArgs(fields: FlowField[], args: unknown): string | null {
+    if (!args || typeof args !== "object" || Array.isArray(args)) return "Give the inputs as an object";
+    const a = args as Record<string, unknown>;
+    for (const f of fields) {
+        if (a[f.name] === undefined || a[f.name] === null || a[f.name] === "") {
+            if (f.required) return `Missing “${f.name}”`;
+            continue;
+        }
+        if (typeof a[f.name] !== f.type) return `“${f.name}” must be a ${f.type}`;
+    }
+    const known = new Set(fields.map((f) => f.name));
+    const extra = Object.keys(a).filter((k) => !known.has(k));
+    return extra.length ? `Unknown input${extra.length > 1 ? "s" : ""}: ${extra.join(", ")}. This flow takes ${fields.map((f) => f.name).join(", ") || "nothing"}` : null;
+}
+
+const fillSummary = (template: string, args: Record<string, unknown>) => template.replace(/\{\{\s*([A-Za-z][A-Za-z0-9_]*)\s*\}\}/g, (_m, k: string) => String(args[k] ?? "").slice(0, 80));
+const asText = (body: unknown) => (typeof body === "string" ? body : JSON.stringify(body ?? null, null, 1));
 
 export interface EngineOptions {
     concurrency: number;
@@ -133,6 +192,68 @@ export class Engine {
         }
     }
 
+    /**
+     * A connected Power Automate flow: arguments checked, guardrails asked (the connection's own
+     * rules as the fallback), then the flow is called. The agent never sees the flow's address.
+     */
+    private async runFlow(tool: FlowTool, args: unknown, ctx: { run: Run; authorize: (r: AuthorizeRequest) => Promise<{ allowed: boolean; reason: string }>; signal: AbortSignal; approvalTimeoutMs: number }): Promise<{ ok: boolean; content: string }> {
+        const { connection } = tool;
+        const f = connection.flow!;
+        const flows = this.toolHost?.flows();
+        if (!flows) return { ok: false, content: "Power Automate flows are not available on this server" };
+        const a = (args && typeof args === "object" ? args : {}) as Record<string, unknown>;
+        const str = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
+        let request: FlowRequest;
+        let summary: string;
+        if (f.mode === "post") {
+            const title = str(a.title, 200);
+            if (!title) return { ok: false, content: "Give a title" };
+            const link = str(a.link, 2000);
+            if (link && !/^https:\/\//i.test(link)) return { ok: false, content: "The link must be an https address" };
+            const facts = a.facts && typeof a.facts === "object" && !Array.isArray(a.facts) ? Object.entries(a.facts as Record<string, unknown>).slice(0, 12).map(([k, v]) => [k.slice(0, 60), String(v).slice(0, 300)] as [string, string]) : [];
+            const agent = this.toolHost?.agentName(ctx.run.agentId) ?? ctx.run.agentId;
+            // The card is Foreman's: the agent's words go into text blocks, never into actions or inputs.
+            const event: NotifyEvent = { kind: "custom", severity: "info", title, text: str(a.text, 2000), facts: [...facts, ["From", agent]], links: link ? [{ title: "Open link", url: link }] : [], path: `/runs/${ctx.run.id}`, dedupeKey: `flowtool:${randomUUID()}` };
+            request = { foreman: 1, mode: "notify", event: flowEvent(event), card: toAdaptiveCard(event) };
+            summary = `${connection.name}: post “${title.slice(0, 120)}”`;
+        } else if (f.mode === "ask") {
+            const question = str(a.question, 2000);
+            if (question.length < 3) return { ok: false, content: "Ask one clear question" };
+            const recipient = str(a.recipient, 200);
+            if (recipient && !/^[^@\s]+@[^@\s]+$/.test(recipient)) return { ok: false, content: "recipient must be an email address" };
+            const agent = this.toolHost?.agentName(ctx.run.agentId) ?? ctx.run.agentId;
+            const event: NotifyEvent = { kind: "question_asked", severity: "warning", title: `${agent} has a question`, text: question, facts: [["Agent", agent]], links: [], path: `/runs/${ctx.run.id}`, dedupeKey: `flowtool:${randomUUID()}`, decision: { approvalId: `flq_${randomUUID().replace(/-/g, "").slice(0, 12)}`, question: true } };
+            request = { foreman: 1, mode: "ask", event: flowEvent(event), card: toAdaptiveCard(event, { submit: true }), ask: { id: event.decision!.approvalId, type: "question", ...(recipient ? { recipient } : {}), timeoutMinutes: Math.max(1, Math.ceil(ctx.approvalTimeoutMs / 60_000)) } };
+            summary = `${connection.name}: ask ${recipient || "the channel"} “${question.slice(0, 120)}”`;
+        } else {
+            const bad = checkFlowArgs(f.inputs, a);
+            if (bad) return { ok: false, content: bad };
+            request = { foreman: 1, mode: "action", input: a };
+            summary = `${connection.name}: ${f.summary ? fillSummary(f.summary, a) : JSON.stringify(a).slice(0, 160)}`;
+        }
+        const kind = f.effect === "read" ? "read" : f.effect === "destructive" ? "destructive" : "custom-tool";
+        const verdict = await ctx.authorize({ kind, toolName: tool.name, summary: summary.slice(0, 300), request: { toolName: tool.name, connection: connection.name, arguments: a }, fallback: flowDecision(connection, tool.name) });
+        if (!verdict.allowed) return { ok: false, content: `Permission denied: ${verdict.reason}` };
+        const scrub = this.opts.scrub ?? (<T,>(d: T) => d);
+        try {
+            const url = (this.opts.resolveSecrets ?? ((t: string) => t))(`{{secret:${f.urlSecret}}}`);
+            const first = await flows.call(url, request, { entra: f.entra, signal: ctx.signal });
+            const waitMs = f.mode === "ask" ? ctx.approvalTimeoutMs : f.waitSeconds * 1000;
+            const reply = await flows.follow(first, { entra: f.entra, untilMs: Date.now() + waitMs, signal: ctx.signal });
+            if (reply.status === 202) return { ok: true, content: f.mode === "ask" ? "Nobody answered in Teams in time." : `The flow accepted the request and is still running after ${f.waitSeconds}s. Foreman did not wait for its result.` };
+            if (f.mode === "ask") {
+                const answer = reply.body as { action?: string; answer?: string; responder?: { name?: string; email?: string } } | null;
+                if (answer?.action !== "answer" || !answer.answer?.trim()) return { ok: false, content: answer?.action === "timeout" ? "Nobody answered in Teams in time." : "The flow ended without an answer." };
+                return { ok: true, content: scrub(`${answer.responder?.name ?? answer.responder?.email ?? "Someone"} answered: ${answer.answer.trim()}`).slice(0, 8000) };
+            }
+            if (f.mode === "post") return { ok: true, content: "Posted to Teams." };
+            const text = scrub(asText(reply.body));
+            return { ok: true, content: text.length > 8000 ? `${text.slice(0, 8000)}\n… (cut)` : text || "The flow finished." };
+        } catch (e) {
+            return { ok: false, content: scrub(e instanceof Error ? e.message : String(e)) };
+        }
+    }
+
     /** A connected command-line tool: checked against the connection's rules and the agent's guardrails, then run without a shell. */
     private async runCli(tool: CliTool, args: unknown, authorize: (r: AuthorizeRequest) => Promise<{ allowed: boolean; reason: string }>, signal: AbortSignal): Promise<{ ok: boolean; content: string }> {
         const { connection } = tool;
@@ -181,7 +302,7 @@ export class Engine {
         };
 
         if (!revision) return finish("failed", { error: `Revision ${run.revisionId} no longer exists` });
-        const applied = this.opts.connections ? this.opts.connections.apply(revision.spec) : { spec: revision.spec, cliTools: [] as CliTool[], used: [], missing: [] as string[] };
+        const applied = this.opts.connections ? this.opts.connections.apply(revision.spec) : { spec: revision.spec, cliTools: [] as CliTool[], flowTools: [] as FlowTool[], used: [], missing: [] as string[] };
         const spec = applied.spec;
         const runtime = this.runtimes[spec.runtime];
         if (!runtime) return finish("failed", { error: `Runtime "${spec.runtime}" is not available on this server` });
@@ -221,10 +342,12 @@ export class Engine {
             return verdict.allowed ? verdict.reason : null;
         };
         const tools = {
-            available: [...FOREMAN_TOOLS.filter((t) => toolEnabled(t, spec.tools)).map(toolInfo), ...applied.cliTools.map(cliToolInfo)],
+            available: [...FOREMAN_TOOLS.filter((t) => toolEnabled(t, spec.tools)).map(toolInfo), ...applied.cliTools.map(cliToolInfo), ...applied.flowTools.map(flowToolInfo)],
             call: async (name: string, args: unknown): Promise<{ ok: boolean; content: string }> => {
                 const cli = applied.cliTools.find((t) => t.name === name);
                 if (cli) return this.runCli(cli, args, authorize, state.abort.signal);
+                const flow = applied.flowTools.find((t) => t.name === name);
+                if (flow) return this.runFlow(flow, args, { run, authorize, signal: state.abort.signal, approvalTimeoutMs: spec.policy.approvalTimeoutSeconds * 1000 });
                 const tool = foremanTool(name);
                 if (!tool) return { ok: false, content: `Unknown tool "${name}"` };
                 if (!toolEnabled(tool, spec.tools)) return { ok: false, content: `${name} is not switched on for this agent` };
@@ -317,6 +440,8 @@ export class Engine {
 export interface ToolHost {
     jira(): JiraClient;
     powerPlatform(): PowerPlatformHub;
+    flows(): FlowHub;
+    agentName(agentId: string): string | undefined;
 }
 
 /** A deliberately small check: valid JSON, right top-level type, required keys present. */

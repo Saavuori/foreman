@@ -68,7 +68,7 @@ writes a rule for it. `targets` are facts a tool looked up about what it acts on
 
 ## Connections (`connections.ts`)
 
-A connection is a tool set up once — an MCP server, a command line or Jira — with its own rules,
+A connection is a tool set up once — an MCP server, a command line, a Power Automate flow or Jira — with its own rules,
 and named by id in `spec.connections`. At the start of each run `ConnectionHub.apply(spec)`
 folds them into the spec the runtime sees, so runtimes know nothing about connections:
 
@@ -77,6 +77,7 @@ folds them into the spec the runtime sees, so runtimes know nothing about connec
 | `mcp` | An entry in `spec.mcpServers` under the connection's key | Globs on the server's tool names, turned into `mcp:<key>-<tool>` policy rules after the agent's own |
 | `jira` | Foreman's Jira tools added to `spec.tools` (writes only if `jira.writes`) | Globs on the tool names |
 | `cli` | A Foreman tool `run_<key>` with one argument, `args` | Word patterns: `az * list` (`*` is one word, more arguments may follow), via `cliDecision` |
+| `flow` | A Foreman tool `flow_<key>` whose arguments depend on its mode | Globs on the tool's own name (`*` = this flow), via `flowDecision`; never `allow` for a destructive flow |
 
 Command lines are run by Foreman, not by the runtime's shell, so they work on every runtime and
 can have their own identity (environment, `{{secret:..}}`, `{{connection_home}}` for a separate
@@ -85,6 +86,21 @@ verdict (deny > ask > allow; no match → the autonomy preset, which asks for `s
 `propose` and `act`). `runProgram` spawns without a shell; an argument holding a character a
 shell would act on (`& | ; < > $` …) is refused before the policy check, because on Windows a
 `.cmd` program does go through `cmd.exe`. Output is scrubbed of secret values.
+
+Flows are called by Foreman too (`Engine.runFlow`). The flow's address is a stored secret
+(`flow.urlSecret`), resolved only when the call is made; the agent never sees it. By mode:
+
+| Mode | Agent gives | Foreman sends | Agent gets |
+|---|---|---|---|
+| `post` | `title`, `text`, `facts`, an https `link` | `mode: "notify"` with a card Foreman builds — text blocks and links only, never buttons or inputs | "Posted to Teams." |
+| `ask` | `question`, optional `recipient` email | `mode: "ask"` with an answer-box card; follows the `202` up to the agent's approval timeout | Who answered and what. It decides nothing in Foreman |
+| `action` | the connection's `inputs` (checked: required, plain types, no unknown fields) | `mode: "action"`, `input` | The flow's Response, scrubbed and cut at 8 000 characters; "still running" after `waitSeconds` |
+
+The call is authorised with kind `read`, `custom-tool` or `destructive` from the connection's
+`effect`, the summary from its `summary` template (`{{field}}` → the agent's value), and
+`fallback` from the connection's rules. Presets: *Post to Teams* and *Ask a person in Teams*
+allow `*`; *Other Power Automate flow* has no rules, so the autonomy decides. In simulated
+runs, `auto` calls a flow with the example arguments from `flowToolInfo`.
 
 The run's `run_started` event lists the connections used and any `missingConnections`
 (deleted since the agent was saved); those are left out of the run rather than failing it.

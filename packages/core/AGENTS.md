@@ -24,7 +24,7 @@ here; `apps/server` and `apps/web` are thin layers over this package. Read the r
 | `batches.ts` | Batches: sets of tickets tracked as one job | [work-queue.md](docs/work-queue.md) |
 | `flow.ts` | Flow metrics and the per-agent run timeline | [work-queue.md](docs/work-queue.md) |
 | `notify.ts` | Notification hub, channels, rules, Adaptive Cards, mock Teams | [notifications.md](docs/notifications.md) |
-| `teamsbot.ts` | Teams bot (Bot Framework protocol, token checks, card buttons) and the mock Bot Framework | [notifications.md](docs/notifications.md) |
+| `flows.ts` | `FlowHub`: calling Power Automate flows, Entra sign-in for them, approvals and questions waiting in Teams (polled), and `MockPowerAutomate` | [notifications.md](docs/notifications.md) |
 | `vault.ts` | Encrypted secrets, sealing, scrubbing | [secrets.md](docs/secrets.md) |
 | `connections.ts` | Connections: tools set up once (MCP servers, command lines, Jira), their presets and rules, `apply` (folds an agent's connections into its spec), running a command line without a shell | [run-engine.md](docs/run-engine.md) |
 | `powerplatform.ts` | `PowerPlatformClient` (sign-in, API, Dataverse, operations) and `PowerPlatformHub` (settings, identities, directory, protection, targets) | [power-platform.md](docs/power-platform.md) |
@@ -40,12 +40,14 @@ here; `apps/server` and `apps/web` are thin layers over this package. Read the r
 
 ```
 Store → Bus → runtimes → Vault → ConnectionHub → Engine → TriggerHub → MockJira → WorkHub → PowerPlatformHub → NotifyHub
-      → MockBotFramework → TeamsBot (notify.setBot) → BatchHub → Registry → bot.setDecider
+      → FlowHub (notify.setFlows, flows.setNotify) → BatchHub → Registry → flows.setDecider
 ```
 
-Two late bindings break what would be cycles: the bot stores its mock messages in the hub's
-`MockTeams`, so `NotifyHub` gets the bot with `setBot`; and the bot decides approvals through
-the registry, which exists last, so it gets `setDecider`.
+Late bindings break what would be cycles: `FlowHub` posts its practice cards into the
+notification hub's `MockTeams` and its follow-up notices through the hub's channels, while the hub
+sends flow channels through `FlowHub` — so each gets the other with `setFlows` / `setNotify`;
+`FlowHub` decides approvals through the registry, which exists last, so it gets `setDecider`;
+and the engine's `setToolHost` (Jira, Power Platform, flows) is set once `FlowHub` exists.
 
 Hubs do not call each other's internals; they talk through the **Bus** (`registry.ts`):
 

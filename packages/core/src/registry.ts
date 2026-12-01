@@ -11,12 +11,12 @@ import type { WorkHub } from "./work.ts";
 import type { Vault } from "./vault.ts";
 import type { BatchHub } from "./batches.ts";
 import type { ConnectionHub } from "./connections.ts";
-import type { MockBotFramework, TeamsBot } from "./teamsbot.ts";
+import type { FlowHub } from "./flows.ts";
 import type { PowerPlatformHub } from "./powerplatform.ts";
 
 /** Who is calling. Every capability call is attributed and audited. */
 export interface Actor {
-    /** `teams`: a person deciding from a Teams card; the id is their Teams name and Entra object id. */
+    /** `teams`: a person who answered a Teams card a flow posted; the id is their name and Entra object id. */
     kind: "user" | "mcp" | "trigger" | "system" | "teams";
     id: string;
 }
@@ -51,8 +51,7 @@ export interface Services {
     notify: NotifyHub;
     vault: Vault;
     batches: BatchHub;
-    bot: TeamsBot;
-    mockBot: MockBotFramework;
+    flows: FlowHub;
     powerPlatform: PowerPlatformHub;
     runtimes: Record<string, RuntimeAdapter>;
     registry: Registry;

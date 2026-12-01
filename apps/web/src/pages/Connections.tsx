@@ -2,11 +2,12 @@ import { useState } from "react";
 import { rpc, useRpc } from "../api.ts";
 import { CopyButton, ErrorBanner, Field, useAction } from "../ui.tsx";
 
-const KIND_LABEL: Record<string, string> = { mcp: "MCP server", cli: "Command line", jira: "Jira" };
+const KIND_LABEL: Record<string, string> = { mcp: "MCP server", cli: "Command line", jira: "Jira", flow: "Power Automate flow" };
 const RULE_HINT: Record<string, string> = {
     cli: "One command pattern per line. * stands for exactly one word, and more arguments may follow: “az * list” matches “az group list --output table”.",
     mcp: "One tool name per line, as the server names it; * matches anything. Use Test to see the tool names.",
     jira: "Tool names: jira_get_issue, jira_search, jira_add_comment, jira_create_subtask, jira_transition.",
+    flow: "* means this flow. A flow that deletes or overwrites is never allowed here; an agent's own guardrail rule has to name it.",
 };
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "connection";
 
@@ -20,7 +21,7 @@ export function Connections() {
             <header className="page-head">
                 <div className="grow">
                     <h1>Connections</h1>
-                    <p>The tools agents use — Jira, Confluence, the Azure and Power Platform command lines, any MCP server. Set each up once with its rules, then switch it on for the agents that need it.</p>
+                    <p>The tools agents use — Jira, Confluence, the Azure and Power Platform command lines, Power Automate flows, any MCP server. Set each up once with its rules, then switch it on for the agents that need it.</p>
                 </div>
                 {list.length && !adding ? (
                     <button className="btn primary" onClick={() => setAdding(true)}>
@@ -81,7 +82,15 @@ function AddConnection({ presets, onDone, cancellable }: { presets: any[]; onDon
 function PresetForm({ preset, onDone }: { preset: any; onDone: () => void }) {
     const [name, setName] = useState(preset.name);
     const [values, setValues] = useState<Record<string, string | boolean>>(() => Object.fromEntries(preset.fields.filter((f: any) => f.default !== undefined).map((f: any) => [f.key, f.default])));
+    const [practice, setPractice] = useState<string | null>(null);
     const { busy, run } = useAction();
+    const usePractice = async (f: any) => {
+        const out = await run(() => rpc<any>("mockflows.create", { name, kind: f.practice, channel: f.practice === "teams" ? `${name} (flow)` : undefined }));
+        if (out) {
+            setValues({ ...values, [f.key]: out.webhookUrl });
+            setPractice(f.key);
+        }
+    };
     const save = async (e: React.FormEvent) => {
         e.preventDefault();
         const created = await run(async () => {
@@ -119,8 +128,15 @@ function PresetForm({ preset, onDone }: { preset: any; onDone: () => void }) {
                         </span>
                     </label>
                 ) : (
-                    <Field key={f.key} label={f.label + (f.required ? "" : " (optional)")} hint={f.type === "secret" ? `${f.hint ?? ""} Stored encrypted under Secrets; it is never shown again.`.trim() : f.hint}>
-                        <input className="input" type={f.type === "secret" ? "password" : "text"} autoComplete="off" value={String(values[f.key] ?? "")} onChange={(e) => setValues({ ...values, [f.key]: e.target.value })} placeholder={f.placeholder} required={f.required} />
+                    <Field key={f.key} label={f.label + (f.required ? "" : " (optional)")} hint={practice === f.key ? "A practice flow's address is filled in. It runs inside Foreman; Teams cards from it appear under Notifications → Teams preview." : f.type === "secret" ? `${f.hint ?? ""} Stored encrypted under Secrets; it is never shown again.`.trim() : f.hint}>
+                        <div className="row wrap" style={{ gap: 6 }}>
+                            <input className="input grow" style={{ minWidth: 200 }} type={f.type === "secret" ? "password" : "text"} autoComplete="off" value={String(values[f.key] ?? "")} onChange={(e) => (setValues({ ...values, [f.key]: e.target.value }), setPractice(null))} placeholder={f.placeholder} required={f.required} />
+                            {f.practice ? (
+                                <button type="button" className="btn sm" disabled={busy} onClick={() => void usePractice(f)}>
+                                    Use a practice flow
+                                </button>
+                            ) : null}
+                        </div>
                     </Field>
                 ),
             )}

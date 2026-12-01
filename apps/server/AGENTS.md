@@ -14,7 +14,7 @@ first.
 | `src/mcp.ts` | `createMcpServer(backend)` — tools, resources and prompts from the registry |
 | `src/mcp-stdio.ts` | A stdio MCP server that forwards to a running Foreman over HTTP |
 | `src/probe.ts` | `probeMcp` — starts an MCP server (stdio or http) and lists its tools, for `connections.test`. Passed to core as an option because core has no MCP client |
-| `src/demo.ts` | `startDemo` — the sample data from core's `loadSamples`, plus the Teams bot, a batch and the ticket generator |
+| `src/demo.ts` | `startDemo` — the sample data from core's `loadSamples`, plus two practice Power Automate flows, a batch and the ticket generator |
 | `src/server.test.ts` | Integration tests over real HTTP and a real MCP client |
 
 ## Routes
@@ -27,11 +27,10 @@ first.
 | `POST /mcp` | MCP over Streamable HTTP, **stateless**: a new server per request. `GET`/`DELETE` answer 405 |
 | `POST /hooks/:id/:secret` | Webhook triggers. The secret in the path is the credential |
 | `POST /hooks/jira/:secret` | Jira webhook: makes Foreman check Jira now (`work.nudge`). The body is ignored on purpose |
-| `POST /hooks/teams/messages` | The Teams bot's messaging endpoint. Authenticated by the Bot Framework token, checked in `TeamsBot.receive` |
 | `/mock/jira/rest/api/:v/*` | Mock Jira (v3 as Cloud, v2 as Data Center) |
 | `GET /mock/jira/browse/:key` | A plain HTML page for a mock ticket — what "Open in Jira" links to |
 | `POST /mock/teams/:channel` | Accepts what a Teams Workflows webhook accepts |
-| `/mock/botframework/*` | Mock Bot Framework: `openid`, `keys`, `login/:tenant/oauth2/v2.0/token`, and the connector's `v3/conversations/:id/activities` (POST, PUT), which check the mock's own tokens |
+| `/mock/flow/*` | Practice Power Automate: `workflows/:id/triggers/manual/paths/invoke?sig=` (POST), `workflows/:id/runs/:run/response?sig=` (GET, the status address of an asynchronous response) and `login/:tenant/oauth2/v2.0/token`. The flows check their own signatures. Foreman calls it in-process; this route serves the same flows over HTTP |
 | `POST /mock/model/v1/chat/completions` | Mock model: an OpenAI-compatible endpoint for running the Copilot runtime with no key (`mockModelReply`) |
 | `/mock/powerplatform/*` | The practice Power Platform tenant over HTTP: `login/:tenant/oauth2/v2.0/token`, `environmentmanagement/*`, `dataverse/:env/api/data/v9.2/*`. Foreman itself uses it in-process; this route lets a test or a person drive the real HTTP client against it |
 | everything else | The built UI from `apps/web/dist`, with `index.html` as the fallback |
@@ -57,7 +56,7 @@ If you add a route, decide which of these it falls under and say so in a comment
 Each call is attributed for the audit log. `/api/rpc` is `user:local` unless the caller sends
 an `x-foreman-client` header (the stdio bridge does), in which case it is `mcp:<client>`.
 `/mcp` is always `mcp:<client>`, taken from `x-foreman-client` or the user agent. A button
-pressed on a Teams bot card is decided as `teams:<name> · <Entra object id>`.
+answered on a Teams card a Power Automate flow posted is decided as `teams:<name> · <Entra object id>`; Foreman takes it from the flow's response to its own request, so no route receives it.
 
 ## MCP (`mcp.ts`)
 
@@ -109,11 +108,12 @@ In memory, nothing written to disk. It must keep working with no outside service
 no Jira, no Teams. When you add a feature, make the demo show it — an agent, a seeded ticket
 with the right `mock:` label, a rule — because the demo is how changes are checked by eye.
 Things that call the mock Jira over HTTP must wait until the server is listening (see the
-delayed batch creation and the delayed mock-bot install).
+delayed batch creation).
 
-What the demo sets up beyond agents and rules: the Teams bot in mock mode, added to
-"Foreman demo › Approvals", with approvals and questions sent there (their cards have working
-buttons in the Teams preview); everything else to a Workflows-style preview channel; mock Jira
+What the demo sets up beyond agents and rules: a practice Power Automate flow channel,
+"Approvals (Power Automate)", with approvals and questions sent there (their cards have working
+buttons in the Teams preview, and the answer is collected by polling as with a real flow); a
+second practice flow behind a "Post to Teams" connection, used by the "Teams announcer" agent; everything else to a Workflows-style preview channel; mock Jira
 announcing new tickets on the Jira webhook (polling only every 30 s); and "Model-backed reader",
 an agent on the real Copilot runtime with the mock model as its provider. Running that agent
 starts the Copilot CLI and writes its session state and a workspace under the data folder,

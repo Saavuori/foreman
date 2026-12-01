@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createForeman, evaluatePolicy, renderPrompt, type Actor, type Run } from "./index.ts";
+import { createForeman, evaluatePolicy, NotifyHub, renderPrompt, type Actor, type Run } from "./index.ts";
 
 const user: Actor = { kind: "user", id: "test" };
 const boot = () => {
@@ -295,6 +295,20 @@ describe("getting started", () => {
         expect(status.samples).toBeNull();
         expect(step(status, "run").path).toBe(`/agents/${agent.id}`);
         await expect(call("samples.remove")).rejects.toThrow(/No sample data/);
+        await f.stop();
+    });
+});
+
+describe("teams flows", () => {
+    it("turns channels of the retired Teams bot into flow channels that wait for an address", async () => {
+        const { f, call } = boot();
+        f.store.db.prepare("INSERT INTO channels (id, name, kind, webhook_url, enabled, created_at) VALUES (?,?,?,?,?,?)").run("chn_oldbot", "Approvals (bot)", "teams_bot", "19:conversation@thread.tacv2", 1, new Date().toISOString());
+        f.store.db.exec("CREATE TABLE IF NOT EXISTS bot_cards (activity_id TEXT)");
+        new NotifyHub(f.store, f.bus, { baseUrl: "http://localhost:0", vault: f.vault });
+        const [old] = (await call<any[]>("channels.list")).filter((c) => c.id === "chn_oldbot");
+        expect(old).toMatchObject({ kind: "teams_flow", enabled: false, address: expect.stringMatching(/No address/) });
+        expect(f.store.db.prepare("SELECT name FROM sqlite_master WHERE name = 'bot_cards'").get()).toBeUndefined();
+        await expect(call("channels.update", { channelId: old.id, enabled: true })).rejects.toThrow(/address/);
         await f.stop();
     });
 });

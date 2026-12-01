@@ -13,8 +13,8 @@ import { ConnectionHub } from "./connections.ts";
 import { BatchHub } from "./batches.ts";
 import { Vault } from "./vault.ts";
 import { NotifyHub } from "./notify.ts";
-import { MockBotFramework, TeamsBot } from "./teamsbot.ts";
-import { teamsCapabilities } from "./capabilities/teams.ts";
+import { FlowHub } from "./flows.ts";
+import { flowsCapabilities } from "./capabilities/flows.ts";
 import { powerPlatformCapabilities } from "./capabilities/powerplatform.ts";
 import { MockPowerPlatform } from "./mockpowerplatform.ts";
 import { PowerPlatformHub } from "./powerplatform.ts";
@@ -45,7 +45,7 @@ export { CONNECTION_PRESETS, ConnectionHub, ConnectionInput, ConnectionRules, cl
 export { AGENT_TEMPLATES, loadSamples, removeSamples, setupStatus, type AgentTemplate, type SetupStep } from "./onboarding.ts";
 export { WorkHub, defaultRank, ruleMatches } from "./work.ts";
 export * from "./notify.ts";
-export { TeamsBot, MockBotFramework, TeamsBotSettings, decidedCard, type Activity, type BotConversation } from "./teamsbot.ts";
+export { FlowHub, FlowSettings, MockPowerAutomate, decidedBy, type FlowAnswer, type FlowAskRow, type FlowReply, type FlowRequest, type MockFlow } from "./flows.ts";
 export { Store } from "./store.ts";
 export { PowerPlatformHub, PowerPlatformClient, PowerPlatformError, PP_API_VERSION, type PpEnvironment, type PpGroup, type PpConnection } from "./powerplatform.ts";
 export { MockPowerPlatform, MOCK_PP_ORIGIN, MOCK_PP_TENANT, MOCK_PP_PRINCIPALS, type MockHttpRequest, type MockHttpResponse } from "./mockpowerplatform.ts";
@@ -61,6 +61,8 @@ export interface ForemanOptions {
     simulatedStepDelayMs?: number;
     /** Delays between notification delivery retries (tests shorten them). */
     notifyRetryDelaysMs?: number[];
+    /** First and longest wait between checks of a flow waiting for an answer in Teams (tests shorten them). */
+    flowPollMs?: [number, number];
     /** Passphrase for the secrets vault. Without it a key file is kept in the data directory. */
     secretKey?: string;
     /** Starts an MCP server and lists its tools, for the Test button on a connection. Given by the server. */
@@ -81,25 +83,25 @@ export function createForeman(options: ForemanOptions): Services & { start(): vo
     const mockJira = new MockJira();
     const work = new WorkHub(store, engine, bus, { mockJiraUrl: `${options.baseUrl}/mock/jira`, baseUrl: options.baseUrl, vault });
     const powerPlatform = new PowerPlatformHub(store, bus, { vault, mock: new MockPowerPlatform() });
-    engine.setToolHost({ jira: () => work.jira(), powerPlatform: () => powerPlatform });
     const notify = new NotifyHub(store, bus, { baseUrl: options.baseUrl, retryDelaysMs: options.notifyRetryDelaysMs, vault });
-    const mockBot = new MockBotFramework(options.baseUrl, notify.mockTeams);
-    const bot = new TeamsBot(store, bus, { baseUrl: options.baseUrl, vault, mock: mockBot });
-    notify.setBot(bot);
+    const flows = new FlowHub(store, bus, { baseUrl: options.baseUrl, vault, teams: notify.mockTeams, pollMs: options.flowPollMs });
+    notify.setFlows(flows);
+    flows.setNotify(notify);
+    engine.setToolHost({ jira: () => work.jira(), powerPlatform: () => powerPlatform, flows: () => flows, agentName: (id) => store.getAgent(id)?.name });
     const batches = new BatchHub(store, bus, work, notify, { baseUrl: options.baseUrl });
     const registry = new Registry();
-    registry.register(...agentCapabilities, ...runCapabilities, ...workCapabilities, ...notifyCapabilities, ...teamsCapabilities, ...vaultCapabilities, ...flowCapabilities, ...setupCapabilities, ...connectionCapabilities, ...powerPlatformCapabilities, ...opsCapabilities);
-    const services: Services = { store, bus, engine, connections, triggers, work, mockJira, notify, vault, batches, bot, mockBot, powerPlatform, runtimes, registry, info: { version: "0.1.0", dataDir: options.memory ? "memory (nothing is saved)" : options.dataDir, baseUrl: options.baseUrl, startedAt: new Date().toISOString() } };
+    registry.register(...agentCapabilities, ...runCapabilities, ...workCapabilities, ...notifyCapabilities, ...flowsCapabilities, ...vaultCapabilities, ...flowCapabilities, ...setupCapabilities, ...connectionCapabilities, ...powerPlatformCapabilities, ...opsCapabilities);
+    const services: Services = { store, bus, engine, connections, triggers, work, mockJira, notify, vault, batches, flows, powerPlatform, runtimes, registry, info: { version: "0.1.0", dataDir: options.memory ? "memory (nothing is saved)" : options.dataDir, baseUrl: options.baseUrl, startedAt: new Date().toISOString() } };
     registry.bind(services);
-    // A press in Teams is decided by the same capability as a click in Foreman, audited as the Teams user.
-    bot.setDecider((approvalId, approve, reason, actor) => registry.invoke("approvals.decide", { approvalId, decision: approve ? "approve" : "deny", reason }, actor));
+    // An answer from Teams is decided by the same capability as a click in Foreman, audited as the Teams user.
+    flows.setDecider((approvalId, approve, reason, actor) => registry.invoke("approvals.decide", { approvalId, decision: approve ? "approve" : "deny", reason }, actor));
     return {
         ...services,
         start() {
             engine.recover();
             triggers.start();
             notify.start();
-            bot.start();
+            flows.start();
             batches.start();
             work.start();
         },
@@ -107,7 +109,7 @@ export function createForeman(options: ForemanOptions): Services & { start(): vo
             triggers.stop();
             work.stop();
             batches.stop();
-            bot.stop();
+            flows.stop();
             notify.stop();
             await notify.settled();
             await work.settled();
