@@ -24,7 +24,7 @@ const tool = async (name: string, args: Record<string, unknown> = {}) => {
 };
 
 beforeAll(async () => {
-    const built = await buildApp({ dataDir: "", baseUrl: "http://test", memory: true, simulatedStepDelayMs: 0, token: TOKEN, notifyRetryDelaysMs: [5, 5], runtimes: [new CopilotRuntime({ dataDir: mkdtempSync(join(tmpdir(), "foreman-test-")) })] });
+    const built = await buildApp({ dataDir: "", baseUrl: "http://test", memory: true, simulatedStepDelayMs: 0, token: TOKEN, notifyRetryDelaysMs: [5, 5], flowPollMs: [20, 60], runtimes: [new CopilotRuntime({ dataDir: mkdtempSync(join(tmpdir(), "foreman-test-")) })] });
     const { app } = built;
     foreman = built.foreman;
     foreman.start();
@@ -570,7 +570,7 @@ describe("webhook intake and your own model key", () => {
     }, 120_000);
 });
 
-describe("Teams bot", () => {
+describe("Teams through Power Automate", () => {
     const call = async (name: string, input: unknown = {}) => {
         const res = await rpc(name, input);
         if (res.status !== 200) throw new Error(`${name} → ${res.status}: ${res.body.error}`);
@@ -586,74 +586,136 @@ describe("Teams bot", () => {
         }
     };
     const card = (message: any) => message.payload.attachments[0].content;
-    const botCard = (conversationId: string, text: string) => waitFor(async () => (await call("mockteams.messages", { channelId: conversationId })).find((m: any) => m.via === "bot" && JSON.stringify(m.payload).includes(text)));
+    const posted = (channel: string, text: string) => waitFor(async () => (await call("mockteams.messages", { channelId: channel })).find((m: any) => m.via === "flow" && JSON.stringify(m.payload).includes(text)));
+    let flow: any;
+    let channel: any;
 
-    it("checks every message Teams sends and will not turn on half set up", async () => {
-        expect((await rpc("teamsbot.configure", { enabled: true })).status).toBe(400);
-        // The test server is not at http://test; the mock has to call it where it really listens.
-        foreman.mockBot.serverUrl = base;
-        await call("teamsbot.configure", { enabled: true, mock: true });
-        const post = (authorization?: string) =>
-            fetch(`${base}/hooks/teams/messages`, { method: "POST", headers: { "content-type": "application/json", ...(authorization ? { authorization } : {}) }, body: JSON.stringify({ type: "conversationUpdate", serviceUrl: "https://evil.example/", conversation: { id: "19:evil" } }) });
-        expect((await post()).status).toBe(401);
-        expect((await post("Bearer e30.e30.c2ln")).status).toBe(401);
-        // An unverified message never becomes a place the bot sends its token to.
-        expect((await call("teamsbot.status")).conversations).toHaveLength(0);
+    it("posts cards through a flow, and a wrong address fails with a reason", async () => {
+        flow = await call("mockflows.create", { name: "Notify and ask", kind: "teams", channel: "Payments flow" });
+        channel = await call("channels.create", { name: "Payments (flow)", kind: "teams_flow", webhookUrl: flow.webhookUrl });
+        expect(channel.address).not.toContain("sig=");
+        expect(await call("channels.test", { channelId: channel.id, kind: "ticket_failed" })).toMatchObject({ status: "sent" });
+        expect(card(await posted("Payments flow", "PAY-184 failed")).actions.every((a: any) => a.type === "Action.OpenUrl")).toBe(true);
+
+        const wrong = await call("channels.create", { name: "Wrong signature", kind: "teams_flow", webhookUrl: flow.webhookUrl.replace(/sig=\w+/, "sig=nope") });
+        const failed = await call("channels.test", { channelId: wrong.id });
+        expect(failed).toMatchObject({ status: "failed" });
+        expect(failed.error).toMatch(/answered 401/);
+        await call("channels.delete", { channelId: wrong.id });
+
+        // The same flow over HTTP, as a person or another tool would reach it.
+        const overHttp = await fetch(flow.webhookUrl.replace("http://test", base), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ foreman: 1, mode: "notify", card: { type: "AdaptiveCard", version: "1.4", body: [{ type: "TextBlock", text: "Over HTTP" }], actions: [] } }) });
+        expect(overHttp.status).toBe(202);
+        expect(await posted("Payments flow", "Over HTTP")).toBeTruthy();
     });
 
-    it("approves, denies and answers from a card, as the Teams user", async () => {
-        const conversation = await call("mockteams.install", { team: "Payments", channel: "Approvals" });
-        expect((await call("teamsbot.status")).conversations.map((c: any) => c.name)).toContain("Payments › Approvals");
-        const channel = await call("channels.create", { name: "Payments approvals", kind: "teams_bot", conversationId: conversation.id });
-        expect(channel.address).toBe("Bot · Payments › Approvals");
+    it("signs in with Entra for a flow that lets only named users in", async () => {
+        const strict = await call("mockflows.create", { name: "Entra only", kind: "teams", channel: "Strict flow", entra: true });
+        const plain = await call("channels.create", { name: "Strict, no sign-in", kind: "teams_flow", webhookUrl: strict.webhookUrl });
+        expect((await call("channels.test", { channelId: plain.id })).error).toMatch(/401.*Entra/);
+        await call("channels.update", { channelId: plain.id, entra: true });
+        expect(await call("channels.test", { channelId: plain.id })).toMatchObject({ status: "sent" });
+        expect((await rpc("flows.configure", { secretName: "no-such-secret" })).status).toBe(400);
+        await call("channels.delete", { channelId: plain.id });
+    });
+
+    it("approves, denies and answers from Teams, as the Teams user, with Foreman asking the flow for the answer", async () => {
         await call("notifyrules.create", { name: "Decide in Teams", events: ["approval_needed", "question_asked"], channelId: channel.id });
+        const pusher = (await call("agents.create", { name: "Flow pusher", spec: { policy: { autonomy: "act" }, mock: { scenario: "needs-approval" } } })).agent;
 
-        const pusher = (await call("agents.create", { name: "Bot pusher", spec: { policy: { autonomy: "act" }, mock: { scenario: "needs-approval" } } })).agent;
-        const run = await call("runs.start", { agentId: pusher.id, prompt: "Ship it", waitSeconds: 10 });
-        expect(run.status).toBe("waiting_approval");
-        const message = await botCard(conversation.id, "Bot pusher");
+        // Someone who is not on the approver list is turned away; the approval keeps waiting.
+        await call("flows.configure", { approvers: ["11111111-2222-3333-4444-555555555555"] });
+        const first = await call("runs.start", { agentId: pusher.id, prompt: "Ship it", waitSeconds: 10 });
+        expect(first.status).toBe("waiting_approval");
+        const message = await posted("Payments flow", "Flow pusher needs your approval");
         expect(card(message).actions.map((a: any) => a.title)).toEqual(["Approve", "Deny", "Open in Foreman"]);
+        await call("mockteams.respond", { messageId: message.id, action: "approve" });
+        await posted("Payments flow", "Mock Approver cannot decide this from Teams");
+        const [stillPending] = await call("approvals.list", { runId: first.id });
+        expect(stillPending.status).toBe("pending");
+        expect((await rpc("mockteams.respond", { messageId: message.id, action: "deny" })).status).toBe(409);
+        await call("approvals.decide", { approvalId: stillPending.id, decision: "deny" });
+        await call("flows.configure", { approvers: [] });
 
-        // Someone who is not on the approver list is turned away and the card stays as it is.
-        await call("teamsbot.configure", { approvers: ["11111111-2222-3333-4444-555555555555"] });
-        expect(await call("mockteams.press", { messageId: message.id, verb: "approve" })).toMatchObject({ updated: false, message: expect.stringContaining("not on Foreman's list") });
-        await call("teamsbot.configure", { approvers: [] });
-
-        expect(await call("mockteams.press", { messageId: message.id, verb: "approve", userName: "Megan Bowen" })).toEqual({ updated: true });
-        await waitFor(async () => (await call("runs.get", { runId: run.id })).run.status === "succeeded");
-        const [approval] = await call("approvals.list", { runId: run.id, status: "approved" });
-        expect(approval.decidedBy).toMatch(/^teams:Megan Bowen · /);
-        expect((await call("audit.list", { limit: 50 })).some((e: any) => e.capability === "approvals.decide" && e.actor.startsWith("teams:Megan Bowen"))).toBe(true);
-        const decided = card((await call("mockteams.messages", { channelId: conversation.id })).find((m: any) => m.id === message.id));
-        expect(JSON.stringify(decided)).toContain("Approved by Megan Bowen");
-        expect(decided.actions.some((a: any) => a.type === "Action.Execute")).toBe(false);
-        expect((await rpc("mockteams.press", { messageId: message.id, verb: "deny" })).status).toBe(409);
-        // The press carried no channel name; the one learned at install is kept.
-        expect((await call("teamsbot.status")).conversations.find((c: any) => c.id === conversation.id).name).toBe("Payments › Approvals");
-
-        // Decided in Foreman instead: the card in Teams is updated to match.
         const second = await call("runs.start", { agentId: pusher.id, prompt: "Ship it again", waitSeconds: 10 });
-        const [pending] = await call("approvals.list", { runId: second.id });
-        const other = await waitFor(async () => (await call("mockteams.messages", { channelId: conversation.id })).find((m: any) => m.id !== message.id && JSON.stringify(m.payload).includes("Approve") && m.ts >= approval.decidedAt));
-        await call("approvals.decide", { approvalId: pending.id, decision: "deny" });
-        await waitFor(async () => JSON.stringify((await call("mockteams.messages", { channelId: conversation.id })).find((m: any) => m.id === other.id).payload).includes("Denied by someone in Foreman"));
+        const [pending] = await call("approvals.list", { runId: second.id, status: "pending" });
+        const next = await waitFor(async () => (await call("mockteams.messages", { channelId: "Payments flow" })).find((m: any) => m.ask && !m.ask.answered));
+        await call("mockteams.respond", { messageId: next.id, action: "approve", userName: "Megan Bowen" });
+        await waitFor(async () => (await call("runs.get", { runId: second.id })).run.status === "succeeded");
+        const [decided] = await call("approvals.list", { runId: second.id, status: "approved" });
+        expect(decided.id).toBe(pending.id);
+        expect(decided.decidedBy).toMatch(/^teams:Megan Bowen · /);
+        expect((await call("audit.list", { limit: 50 })).some((e: any) => e.capability === "approvals.decide" && e.actor.startsWith("teams:Megan Bowen"))).toBe(true);
+        expect((await call("flows.status")).asks.find((a: any) => a.approvalId === pending.id).state).toBe("decided");
+
+        // Decided in Foreman first: Foreman stops checking the flow and says so in Teams; a late press changes nothing.
+        const third = await call("runs.start", { agentId: pusher.id, prompt: "And once more", waitSeconds: 10 });
+        const [other] = await call("approvals.list", { runId: third.id, status: "pending" });
+        const late = await waitFor(async () => (await call("mockteams.messages", { channelId: "Payments flow" })).find((m: any) => m.ask && !m.ask.answered));
+        await call("approvals.decide", { approvalId: other.id, decision: "deny" });
+        await posted("Payments flow", "Denied by someone in Foreman");
+        expect((await call("flows.status")).asks.find((a: any) => a.approvalId === other.id).state).toBe("settled");
+        await call("mockteams.respond", { messageId: late.id, action: "approve", userName: "Megan Bowen" });
+        await new Promise((r) => setTimeout(r, 200));
+        expect(await call("approvals.list", { runId: third.id, status: "denied" })).toHaveLength(1);
 
         // A question gets an answer box; the answer reaches the waiting agent.
-        const asker = (await call("agents.create", { name: "Bot asker", spec: { policy: { autonomy: "act" }, mock: { scenario: "asks-question" } } })).agent;
+        const asker = (await call("agents.create", { name: "Flow asker", spec: { policy: { autonomy: "act" }, mock: { scenario: "asks-question" } } })).agent;
         const asked = await call("runs.start", { agentId: asker.id, prompt: "Settle the rounding rule", waitSeconds: 10 });
         expect(asked.status).toBe("waiting_approval");
-        const question = await botCard(conversation.id, "Bot asker");
+        const question = await posted("Payments flow", "Flow asker has a question");
         expect(card(question).body.some((el: any) => el.type === "Input.Text")).toBe(true);
-        expect(await call("mockteams.press", { messageId: question.id, verb: "answer", answer: "  " })).toMatchObject({ updated: false, message: "Write an answer first." });
-        expect(await call("mockteams.press", { messageId: question.id, verb: "answer", answer: "half-even", userName: "Megan Bowen" })).toEqual({ updated: true });
+        expect((await rpc("mockteams.respond", { messageId: question.id, action: "answer", answer: "  " })).status).toBe(409);
+        await call("mockteams.respond", { messageId: question.id, action: "answer", answer: "half-even", userName: "Megan Bowen" });
         const answered = await waitFor(async () => {
             const r = (await call("runs.get", { runId: asked.id })).run;
             return r.status === "succeeded" ? r : undefined;
         });
         expect(answered.output).toContain("half-even");
-
         await call("channels.delete", { channelId: channel.id });
-        await call("teamsbot.configure", { enabled: false });
+    });
+
+    it("lets agents call flows as tools, behind their guardrails", async () => {
+        const planner = await call("mockflows.create", { name: "Planner task", kind: "action", reply: { taskId: "PT-1", status: "created" } });
+        await call("secrets.set", { name: "planner-flow-url", secretValue: planner.webhookUrl });
+        expect((await rpc("connections.create", { name: "Bad inputs", preset: "power-automate", values: { url: "planner-flow-url", inputs: "1bad" } })).status).toBe(400);
+        const conn = await call("connections.create", { name: "Planner", preset: "power-automate", values: { url: "planner-flow-url", inputs: "title, plan, due?", summary: "Create Planner task “{{title}}” in {{plan}}" } });
+        expect(conn.toolName).toBe("flow_planner");
+        expect(conn.secrets).toContain("planner-flow-url");
+        expect(await call("connections.test", { connectionId: conn.id })).toMatchObject({ ok: true });
+        expect(planner.webhookUrl).not.toContain("PT-1");
+
+        const agent = (await call("agents.create", { name: "Planner helper", spec: { connections: [conn.id] } })).agent;
+        const run = await call("runs.start", { agentId: agent.id, prompt: "Plan the cutover", waitSeconds: 10 });
+        expect(run.status).toBe("waiting_approval");
+        const [approval] = await call("approvals.list", { runId: run.id });
+        expect(approval.summary).toContain("Create Planner task “Simulated title” in Simulated plan");
+        await call("approvals.decide", { approvalId: approval.id, decision: "approve" });
+        await waitFor(async () => (await call("runs.get", { runId: run.id })).run.status === "succeeded");
+        const steps = (await call("runs.timeline", { runId: run.id })).steps;
+        expect(JSON.stringify(steps)).toContain("PT-1");
+        expect(JSON.stringify(steps)).not.toContain(planner.webhookUrl.split("sig=")[1]);
+        expect((await call("mockflows.list")).find((f: any) => f.id === planner.id).calls[0].input).toMatchObject({ title: "Simulated title", plan: "Simulated plan" });
+
+        // Destructive flows are refused until a rule names them, whatever the autonomy.
+        const wipe = await call("connections.create", { name: "Wipe list", preset: "power-automate", values: { url: "planner-flow-url", destructive: true } });
+        const wiper = (await call("agents.create", { name: "Wiper", spec: { connections: [wipe.id], policy: { autonomy: "act" } } })).agent;
+        const wiped = await call("runs.start", { agentId: wiper.id, prompt: "Clean up", waitSeconds: 10 });
+        const denied = (await call("runs.timeline", { runId: wiped.id })).steps.find((s: any) => s.kind === "policy" && /Denied/.test(s.title));
+        expect(denied).toBeTruthy();
+
+        // Posting to Teams: allowed by the connection's own rule; the card is Foreman's, with no buttons.
+        const board = await call("mockflows.create", { name: "Post for agents", kind: "teams", channel: "Agent posts" });
+        await call("secrets.set", { name: "post-flow-url", secretValue: board.webhookUrl });
+        const post = await call("connections.create", { name: "Post to Teams", preset: "teams-post", values: { url: "post-flow-url" } });
+        expect(await call("connections.test", { connectionId: post.id })).toMatchObject({ ok: true });
+        const poster = (await call("agents.create", { name: "Poster", spec: { connections: [post.id] } })).agent;
+        const done = await call("runs.start", { agentId: poster.id, prompt: "Announce the change window", waitSeconds: 10 });
+        expect(done.status).toBe("succeeded");
+        const message = await waitFor(async () => (await call("mockteams.messages", { channelId: "Agent posts" })).find((m: any) => JSON.stringify(m.payload).includes("Simulated update")));
+        expect(card(message).actions.some((a: any) => a.type === "Action.Submit")).toBe(false);
+        for (const id of [agent.id, wiper.id, poster.id]) await call("agents.archive", { agentId: id });
+        for (const id of [conn.id, wipe.id, post.id]) await call("connections.delete", { connectionId: id, force: true });
     });
 });
 

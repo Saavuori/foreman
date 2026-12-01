@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { Bus } from "./registry.ts";
 import type { Approval, Run, WorkItem, WorkState } from "./schemas.ts";
 import type { Store } from "./store.ts";
-import type { TeamsBot } from "./teamsbot.ts";
+import type { FlowHub } from "./flows.ts";
 import type { Vault } from "./vault.ts";
 
 // ── Model ──────────────────────────────────────────────────────────────────
@@ -43,11 +43,11 @@ export interface NotifyEvent {
     dedupeKey: string;
     agentId?: string;
     project?: string;
-    /** Set when a person can decide right in the message: Approve / Deny, or answer a question. */
+    /** Set when a person can decide right in the message: Approve / Deny, or answer a question. Only a flow channel offers that. */
     decision?: { approvalId: string; question: boolean };
 }
 
-export const ChannelKind = z.enum(["teams", "teams_bot", "mock_teams", "webhook"]);
+export const ChannelKind = z.enum(["teams", "teams_flow", "mock_teams", "webhook"]);
 export type ChannelKind = z.infer<typeof ChannelKind>;
 export interface Channel {
     id: string;
@@ -55,6 +55,8 @@ export interface Channel {
     kind: ChannelKind;
     /** Posting address. A secret: anyone holding it can post to the channel. */
     webhookUrl: string;
+    /** A flow channel whose trigger accepts only Foreman's Entra sign-in, not the address alone. */
+    entra: boolean;
     enabled: boolean;
     createdAt: string;
 }
@@ -107,21 +109,21 @@ export type NotifySettings = z.infer<typeof NotifySettings>;
 const COLOR: Record<Severity, string> = { info: "Accent", success: "Good", warning: "Warning", error: "Attention" };
 
 /**
- * An Adaptive Card (schema 1.4, which Teams renders everywhere) for an event. `interactive` adds
- * Approve / Deny or an answer box; only the bot can receive those presses, so a Workflows webhook
- * card stays links-only.
+ * An Adaptive Card (schema 1.4, which Teams renders everywhere) for an event. `submit` adds
+ * Approve / Deny or an answer box as `Action.Submit` buttons, which a Power Automate flow's
+ * "wait for a response" action reads (`data.action`); a card nobody waits on stays links-only.
  */
-export function toAdaptiveCard(event: NotifyEvent, options: { interactive?: boolean } = {}) {
-    const decision = options.interactive ? event.decision : undefined;
-    const data = { approvalId: decision?.approvalId };
-    const inputs = decision?.question ? [{ type: "Input.Text", id: "answer", isMultiline: true, placeholder: "Your answer", spacing: "Medium" }] : [];
+export function toAdaptiveCard(event: NotifyEvent, options: { submit?: boolean } = {}) {
+    const decision = options.submit ? event.decision : undefined;
+    const data = (action: string) => ({ action, approvalId: decision?.approvalId });
+    const inputs = decision?.question ? [{ type: "Input.Text", id: "answer", isMultiline: true, isRequired: true, errorMessage: "Write an answer first", placeholder: "Your answer", spacing: "Medium" }] : [];
     const buttons = !decision
         ? []
         : decision.question
-          ? [{ type: "Action.Execute", title: "Send answer", verb: "answer", data, style: "positive" }]
+          ? [{ type: "Action.Submit", id: "answer", title: "Send answer", data: data("answer"), style: "positive" }]
           : [
-                { type: "Action.Execute", title: "Approve", verb: "approve", data, style: "positive" },
-                { type: "Action.Execute", title: "Deny", verb: "deny", data, style: "destructive" },
+                { type: "Action.Submit", id: "approve", title: "Approve", data: data("approve"), style: "positive" },
+                { type: "Action.Submit", id: "deny", title: "Deny", data: data("deny"), style: "destructive" },
             ];
     return {
         type: "AdaptiveCard",
@@ -154,9 +156,11 @@ export interface MockTeamsMessage {
     ts: string;
     channel: string;
     payload: unknown;
-    /** "workflows" for webhook posts, "bot" for messages from the Teams bot (whose buttons work). */
-    via: "workflows" | "bot";
+    /** "workflows" for webhook posts, "flow" for cards a Power Automate flow posted. */
+    via: "workflows" | "flow";
     updatedAt?: string;
+    /** A card a flow is waiting on: its buttons work until someone answers. */
+    ask?: { flowId: string; runId: string; answered: boolean };
 }
 /** A stand-in for a Teams channel: keeps what was posted so the cards can be previewed. */
 export class MockTeams {
@@ -172,7 +176,7 @@ export class MockTeams {
     get(id: string): MockTeamsMessage | undefined {
         return this.messages.find((m) => m.id === id);
     }
-    /** Replace a message in place, as Teams does when a bot updates its card. */
+    /** Replace a message in place, as Teams does when a flow's card is answered. */
     update(id: string, payload: unknown): boolean {
         const message = this.get(id);
         if (!message) return false;
@@ -198,6 +202,7 @@ CREATE TABLE IF NOT EXISTS notify_rules (id TEXT PRIMARY KEY, name TEXT NOT NULL
 CREATE TABLE IF NOT EXISTS deliveries (id TEXT PRIMARY KEY, ts TEXT NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL, channel_id TEXT NOT NULL, channel_name TEXT NOT NULL, status TEXT NOT NULL, attempts INTEGER NOT NULL, error TEXT);
 CREATE TABLE IF NOT EXISTS notifications (id TEXT PRIMARY KEY, ts TEXT NOT NULL, kind TEXT NOT NULL, severity TEXT NOT NULL, title TEXT NOT NULL, text TEXT NOT NULL, path TEXT NOT NULL, dedupe_key TEXT NOT NULL UNIQUE, read INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS notifications_ts ON notifications (ts DESC);
+CREATE TABLE IF NOT EXISTS channel_options (channel_id TEXT PRIMARY KEY, data TEXT NOT NULL);
 `;
 const RETRY_DELAYS_MS = [2000, 10_000];
 const id = (prefix: string) => `${prefix}_${randomUUID().replace(/-/g, "").slice(0, 12)}`;
@@ -226,7 +231,7 @@ export class NotifyHub {
     private pending = new Set<Promise<unknown>>();
     private retryDelays: number[];
     private doFetch: typeof fetch;
-    private bot?: TeamsBot;
+    private flows?: FlowHub;
 
     constructor(
         private store: Store,
@@ -236,6 +241,9 @@ export class NotifyHub {
         store.db.exec(SCHEMA);
         // Addresses saved before the vault existed are sealed on first start.
         if (options.vault) for (const row of this.q<{ id: string; webhook_url: string }>("SELECT id, webhook_url FROM channels WHERE webhook_url != '' AND webhook_url NOT LIKE 'enc:%'")) this.x("UPDATE channels SET webhook_url = ? WHERE id = ?", options.vault.seal(row.webhook_url), row.id);
+        // The Teams bot is gone: its channels become flow channels that need an address before they send again.
+        this.x("UPDATE channels SET kind = 'teams_flow', webhook_url = '', enabled = 0 WHERE kind = 'teams_bot'");
+        store.db.exec("DROP TABLE IF EXISTS bot_cards; DROP TABLE IF EXISTS bot_conversations;");
         this.mockTeams = new MockTeams(() => bus.emit("change", "notify"));
         this.retryDelays = options.retryDelaysMs ?? RETRY_DELAYS_MS;
         this.doFetch = options.fetch ?? fetch;
@@ -470,17 +478,19 @@ export class NotifyHub {
         return this.getDelivery(deliveryId)!;
     }
 
-    /** The bot is built after the hub, because it stores its messages in the hub's Teams preview. */
-    setBot(bot: TeamsBot) {
-        this.bot = bot;
+    /** Flow channels are sent through the flow hub, which is built after this hub because it posts its notices here. */
+    setFlows(flows: FlowHub) {
+        this.flows = flows;
     }
 
     private async post(channel: Channel, event: NotifyEvent) {
         if (channel.kind === "mock_teams") return void this.mockTeams.post(channel.id, toTeamsPayload(event));
-        // For a bot channel the stored "address" is the Teams conversation id.
-        if (channel.kind === "teams_bot") {
-            if (!this.bot) throw new Error("The Teams bot is not available on this server");
-            return this.bot.post(channel.webhookUrl, event);
+        if (channel.kind === "teams_flow") {
+            if (!this.flows) throw new Error("Power Automate flows are not available on this server");
+            if (!channel.webhookUrl) throw new Error("The channel has no flow address — enter it again");
+            if (event.decision) return this.flows.ask(channel, channel.entra, event);
+            const reply = await this.flows.call(channel.webhookUrl, { foreman: 1, mode: "notify", event: { kind: event.kind, severity: event.severity, title: event.title, text: event.text, facts: event.facts, links: event.links, path: event.path }, card: toAdaptiveCard(event) }, { entra: channel.entra });
+            return void reply;
         }
         const body = channel.kind === "teams" ? toTeamsPayload(event) : toWebhookPayload(event);
         if (!channel.webhookUrl) throw new Error("The channel has no usable address — enter it again");
@@ -502,22 +512,31 @@ export class NotifyHub {
             return ""; // the vault key changed; the address has to be entered again
         }
     }
-    private toChannel = (r: any): Channel => ({ id: r.id, name: r.name, kind: r.kind, webhookUrl: this.unseal(r.webhook_url), enabled: !!r.enabled, createdAt: r.created_at });
+    private toChannel = (r: any): Channel => ({ id: r.id, name: r.name, kind: r.kind, webhookUrl: this.unseal(r.webhook_url), entra: this.channelEntra(r.id), enabled: !!r.enabled, createdAt: r.created_at });
+    channelEntra(channelId: string): boolean {
+        const row = this.store.db.prepare("SELECT data FROM channel_options WHERE channel_id = ?").get(channelId) as { data: string } | undefined;
+        return row ? !!JSON.parse(row.data).entra : false;
+    }
+    private setOptions(channelId: string, options: { entra: boolean }) {
+        this.x("INSERT INTO channel_options (channel_id, data) VALUES (?,?) ON CONFLICT (channel_id) DO UPDATE SET data = excluded.data", channelId, JSON.stringify(options));
+    }
     listChannels(): Channel[] {
         return this.q("SELECT * FROM channels ORDER BY created_at").map(this.toChannel);
     }
     getChannel(channelId: string): Channel | undefined {
         return this.q("SELECT * FROM channels WHERE id = ?", channelId).map(this.toChannel)[0];
     }
-    createChannel(input: { name: string; kind: ChannelKind; webhookUrl?: string; enabled?: boolean }): Channel {
+    createChannel(input: { name: string; kind: ChannelKind; webhookUrl?: string; entra?: boolean; enabled?: boolean }): Channel {
         const channelId = id("chn");
         this.x("INSERT INTO channels (id, name, kind, webhook_url, enabled, created_at) VALUES (?,?,?,?,?,?)", channelId, input.name, input.kind, input.kind === "mock_teams" ? "" : this.seal(input.webhookUrl ?? ""), input.enabled === false ? 0 : 1, new Date().toISOString());
+        if (input.entra) this.setOptions(channelId, { entra: true });
         this.bus.emit("change", "notify");
         return this.getChannel(channelId)!;
     }
-    updateChannel(channelId: string, patch: { name?: string; webhookUrl?: string; enabled?: boolean }): Channel {
+    updateChannel(channelId: string, patch: { name?: string; webhookUrl?: string; entra?: boolean; enabled?: boolean }): Channel {
         const c = this.getChannel(channelId);
         if (!c) throw new Error(`Channel ${channelId} not found`);
+        if (patch.entra !== undefined) this.setOptions(channelId, { entra: patch.entra });
         this.x("UPDATE channels SET name = ?, webhook_url = ?, enabled = ? WHERE id = ?", patch.name ?? c.name, this.seal(patch.webhookUrl ?? c.webhookUrl), (patch.enabled ?? c.enabled) ? 1 : 0, channelId);
         this.bus.emit("change", "notify");
         return this.getChannel(channelId)!;
@@ -525,6 +544,7 @@ export class NotifyHub {
     deleteChannel(channelId: string) {
         this.x("DELETE FROM channels WHERE id = ?", channelId);
         this.x("DELETE FROM notify_rules WHERE channel_id = ?", channelId);
+        this.x("DELETE FROM channel_options WHERE channel_id = ?", channelId);
         this.mockTeams.clear(channelId);
         this.bus.emit("change", "notify");
     }

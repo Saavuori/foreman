@@ -13,7 +13,7 @@ Read this file first, then the guide for the part you are changing:
 | A capability (API / MCP tool) | [packages/core/docs/capabilities.md](packages/core/docs/capabilities.md) |
 | Runs, guardrails, approvals, the mock runtime, agent tools | [packages/core/docs/run-engine.md](packages/core/docs/run-engine.md) |
 | Work queue, routing, Jira, batches, flow metrics | [packages/core/docs/work-queue.md](packages/core/docs/work-queue.md) |
-| Notifications, Teams cards, the Teams bot | [packages/core/docs/notifications.md](packages/core/docs/notifications.md) |
+| Notifications, Teams cards, Power Automate flows | [packages/core/docs/notifications.md](packages/core/docs/notifications.md) |
 | Secrets vault, redaction | [packages/core/docs/secrets.md](packages/core/docs/secrets.md) |
 | Power Platform tools, the practice tenant, environment guardrails | [packages/core/docs/power-platform.md](packages/core/docs/power-platform.md) |
 | The Copilot SDK adapter | [packages/runtime-copilot/AGENTS.md](packages/runtime-copilot/AGENTS.md) |
@@ -106,9 +106,12 @@ These are deliberate. Do not weaken one as a side effect of another change.
 5. Writing to Jira by Foreman itself is off until a person turns it on.
 6. Every non-read-only capability call is written to the audit log with its actor. A decision
    made from a Teams card goes through `approvals.decide` as the actor `teams:<name> · <object id>`.
-7. Inbound messages to the Teams bot are accepted only with a valid Bot Framework token, and
-   only a verified message may record a conversation — its service URL receives the bot's token.
-   There is no switch to skip the check.
+7. Nothing outside calls Foreman to decide anything. Teams is reached only through Power
+   Automate flows that Foreman calls; a decision from Teams is accepted only from the response to
+   a request Foreman made for that approval (the flow's reply or its status address), and
+   `approvers` narrows who may decide. Flow and status addresses are credentials: sealed, masked,
+   never logged. Whoever can edit an ask flow can forge an answer, so those flows belong to the
+   platform team. See [notifications.md](packages/core/docs/notifications.md).
 8. Agents reach Power Platform only through Foreman's `pp_*` tools; they never get a shell
    command, a token or a raw write path for it. Reads use the reader identity. A change needs the
    agent on the operator identity, is refused on a protected environment whatever the rules say,
@@ -143,9 +146,11 @@ real service.
   tried. The simulated runtime is the default.
 - **Real Jira.** Sign-in, search, comments, transitions, subtasks and the webhook are tested only
   against the built-in mock.
-- **Real Teams.** Workflows-webhook cards and the Teams bot (token checks, sending, updating,
-  button presses) follow Microsoft's documented formats and are tested over HTTP against the
-  mock Bot Framework only. No Entra app registration has been used.
+- **Real Teams and Power Automate.** Workflows-webhook cards and Power Automate flows (posting,
+  waiting for a button press, asynchronous responses and their status addresses, Entra sign-in
+  for flows) follow Microsoft's documented formats and are tested only against the mock Power
+  Automate. No flow has been built in a real tenant; how long a status address stays valid while
+  a person takes hours to answer is unverified.
 - **Real Power Platform.** Sign-in, the management API (api-version 2024-10-01), Dataverse user
   and role calls, `ValidateOnly` and long operations are tested only against the practice tenant
   (`MockPowerPlatform`), in-process and over HTTP. Its role-based access for service principals

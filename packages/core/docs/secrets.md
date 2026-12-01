@@ -1,7 +1,7 @@
 # Secrets vault and redaction
 
 Files: `src/vault.ts`, `src/capabilities/vault.ts`. Used by `work.ts` (Jira token, Jira webhook
-secret), `notify.ts` (channel addresses), `teamsbot.ts` (the bot's client secret, by name),
+secret), `notify.ts` (channel addresses), `flows.ts` (the Entra client secret for flows, by name; flow status addresses, sealed), connections of kind `flow` (the flow's address as a stored secret, by name),
 `engine.ts` (scrubbing, reference resolution), and the Copilot adapter (an agent's model key,
 `spec.provider.secretName`, resolved when the session is built).
 

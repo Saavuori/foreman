@@ -1,4 +1,4 @@
-import { CONNECTION_PRESETS, ConnectionInput, loadSamples, type createForeman } from "@foreman/core";
+import { AgentSpec, CONNECTION_PRESETS, ConnectionInput, loadSamples, type createForeman } from "@foreman/core";
 
 type Foreman = ReturnType<typeof createForeman>;
 
@@ -24,8 +24,6 @@ export function startDemo(foreman: Foreman): () => void {
         const built = preset.build(d.values);
         foreman.connections.create(ConnectionInput.parse({ ...built, rules: d.rules ?? built.rules, name: d.name, kind: preset.kind, preset: preset.id }));
     }
-    // Approvals and questions go to the bot instead, whose cards can be answered in place.
-    foreman.bot.configure({ enabled: true, mock: true });
     foreman.notify.configure({ agingMinutes: 2 });
     foreman.work.updateSettings({ enabled: true, pollSeconds: 30, wipPerAgent: 2, writeBack: { enabled: true, statusStarted: "In Progress", statusReview: "In Review", statusDone: "Done" } });
     foreman.mockJira.setGenerator(5);
@@ -37,16 +35,18 @@ export function startDemo(foreman: Foreman): () => void {
     // One batch to watch: the documentation tickets, tracked as a single job. It is created a
     // moment after start because the mock Jira is served by this same process.
     const batch = setTimeout(() => void foreman.batches.create({ name: "Docs catch-up", jql: "project = DOC" }).catch(() => {}), 2500);
-    // The mock adds the bot to a team over HTTP, as Teams would, so this also waits for the server.
-    const install = setTimeout(async () => {
-        const installed = await foreman.mockBot.install("Foreman demo", "Approvals").catch(() => null);
-        if (installed?.status !== 200) return;
-        const channel = foreman.notify.createChannel({ name: "Approvals (Teams bot)", kind: "teams_bot", webhookUrl: installed.conversationId });
-        foreman.notify.createRule({ name: "Decide in Teams", events: ["approval_needed", "question_asked"], channelId: channel.id });
-    }, 1500);
+    // Approvals and questions go to a practice Power Automate flow, whose cards can be answered in the Teams preview.
+    const { url } = foreman.flows.mock.create({ name: "Foreman – notify and ask", kind: "teams", channel: "Approvals (flow)" });
+    const approvals = foreman.notify.createChannel({ name: "Approvals (Power Automate)", kind: "teams_flow", webhookUrl: url });
+    foreman.notify.createRule({ name: "Decide in Teams", events: ["approval_needed", "question_asked"], channelId: approvals.id });
+    // A second practice flow agents call themselves, through a connection, to post to Teams.
+    const announce = foreman.flows.mock.create({ name: "Foreman – post for agents", kind: "teams", channel: "Announcements (flow)" });
+    foreman.vault.set("demo-teams-post-url", announce.url, "Address of the demo's practice flow for agent posts");
+    const post = CONNECTION_PRESETS.find((p) => p.id === "teams-post")!;
+    const poster = foreman.connections.create(ConnectionInput.parse({ ...post.build({ url: "demo-teams-post-url", entra: false }), name: "Post to Teams", kind: post.kind, preset: post.id }));
+    foreman.store.createAgent({ name: "Teams announcer", description: "Posts a short update to Teams through a Power Automate flow it calls as a tool.", spec: AgentSpec.parse({ instructions: "Post a one-line summary of the task to Teams with the Post to Teams tool.", connections: [poster.id] }), note: "Demo agent", actor: "system:demo" });
     return () => {
         clearTimeout(batch);
-        clearTimeout(install);
         foreman.mockJira.setGenerator(0);
     };
 }

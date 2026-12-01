@@ -2,14 +2,14 @@ import { z } from "zod";
 import { ChannelKind, EVENT_KINDS, EventKind, maskUrl, NotifySettings, Severity, toAdaptiveCard, type Channel, type NotifyEvent } from "../notify.ts";
 import { CapabilityError, defineCapability, actorLabel, type Ctx } from "../registry.ts";
 
-/** Channels are listed without their posting address, which is a secret. A bot channel shows the Teams conversation instead. */
-const present = (ctx: Ctx) => (c: Channel) => ({
+/** Channels are listed without their posting address, which is a secret. */
+const present = (c: Channel) => ({
     id: c.id,
     name: c.name,
     kind: c.kind,
     enabled: c.enabled,
-    address: c.kind === "mock_teams" ? "Built-in preview" : c.kind === "teams_bot" ? `Bot · ${ctx.bot.getConversation(c.webhookUrl)?.name ?? "conversation no longer known"}` : maskUrl(c.webhookUrl),
-    conversationId: c.kind === "teams_bot" ? c.webhookUrl : undefined,
+    address: c.kind === "mock_teams" ? "Built-in preview" : c.webhookUrl ? maskUrl(c.webhookUrl) : "No address — enter the flow's address again",
+    entra: c.kind === "teams_flow" ? c.entra : undefined,
     createdAt: c.createdAt,
 });
 
@@ -19,8 +19,8 @@ function requireChannel(ctx: Ctx, channelId: string): Channel {
     return channel;
 }
 function checkUrl(kind: string, url: string | undefined) {
-    if (kind === "mock_teams" || kind === "teams_bot") return;
-    if (!url || !/^https?:\/\//i.test(url)) throw new CapabilityError("A webhook address starting with http:// or https:// is required", "invalid_input");
+    if (kind === "mock_teams") return;
+    if (!url || !/^https?:\/\//i.test(url)) throw new CapabilityError(kind === "teams_flow" ? "The flow's address (the HTTP URL of its “When an HTTP request is received” trigger) is required" : "A webhook address starting with http:// or https:// is required", "invalid_input");
 }
 
 const sample = (ctx: Ctx, kind: EventKind): NotifyEvent => {
@@ -76,10 +76,14 @@ export const notifyCapabilities = [
     defineCapability({
         name: "notify.preview",
         title: "Preview a card",
-        description: "Render the Teams Adaptive Card for a kind of event using sample data, without sending anything.",
+        description: "Render the Teams Adaptive Card for a kind of event using sample data, without sending anything. withButtons shows the card a flow channel posts for approvals and questions, with Approve / Deny or an answer box.",
         readOnly: true,
-        input: z.object({ kind: EventKind.default("approval_needed") }),
-        handler: (ctx, { kind }) => ({ kind, card: toAdaptiveCard(sample(ctx, kind)) }),
+        input: z.object({ kind: EventKind.default("approval_needed"), withButtons: z.boolean().default(false) }),
+        handler: (ctx, { kind, withButtons }) => {
+            const event = sample(ctx, kind);
+            if (withButtons && (kind === "approval_needed" || kind === "question_asked")) event.decision = { approvalId: "apr_sample", question: kind === "question_asked" };
+            return { kind, card: toAdaptiveCard(event, { submit: withButtons }) };
+        },
     }),
     defineCapability({
         name: "notify.log",
@@ -123,38 +127,33 @@ export const notifyCapabilities = [
     defineCapability({
         name: "channels.list",
         title: "List channels",
-        description: "Places notifications can be sent: Teams channels (through a Workflows webhook), the built-in Teams preview, or a generic webhook. Posting addresses are masked.",
+        description: "Places notifications can be sent: Teams through a Power Automate flow (teams_flow, whose approval and question cards can be answered in Teams) or a Workflows webhook (teams, links only), the built-in Teams preview, or a generic webhook. Posting addresses are masked.",
         readOnly: true,
         input: z.object({}),
-        handler: (ctx) => ctx.notify.listChannels().map(present(ctx)),
+        handler: (ctx) => ctx.notify.listChannels().map(present),
     }),
     defineCapability({
         name: "channels.create",
         title: "Add a channel",
         description:
-            "Add a destination. kind \"teams\": paste the address from a Teams Workflows flow using the trigger \"When a Teams webhook request is received\" (cards with links only). kind \"teams_bot\": a Teams conversation the Foreman bot has been added to, given as conversationId from teamsbot.status; its cards have working Approve / Deny / answer buttons. kind \"mock_teams\": a built-in preview that needs no address. kind \"webhook\": plain JSON to any URL. A channel receives nothing until a rule points at it.",
-        input: z.object({ name: z.string().min(1).max(80), kind: ChannelKind, webhookUrl: z.string().optional(), conversationId: z.string().optional(), enabled: z.boolean().default(true) }),
-        handler: (ctx, { conversationId, ...input }) => {
-            if (input.kind === "teams_bot") {
-                if (!conversationId || !ctx.bot.getConversation(conversationId)) throw new CapabilityError("Choose a Teams conversation the bot has been added to (see teamsbot.status)", "invalid_input");
-                return present(ctx)(ctx.notify.createChannel({ ...input, webhookUrl: conversationId }));
-            }
+            "Add a destination. kind \"teams_flow\": the HTTP URL of a Power Automate flow built from Foreman's \"notify and ask\" template (trigger \"When an HTTP request is received\"); it posts every card, and approvals and questions get Approve / Deny or an answer box whose answer Foreman collects and records as that Teams user. Set entra when the trigger lets in only named users (Foreman then signs in with the settings from flows.configure). kind \"teams\": the address of a Teams Workflows webhook (\"When a Teams webhook request is received\"; cards with links only). kind \"mock_teams\": a built-in preview that needs no address. kind \"webhook\": plain JSON to any URL. For practice, mockflows.create makes a flow address that posts to the Teams preview. A channel receives nothing until a rule points at it.",
+        input: z.object({ name: z.string().min(1).max(80), kind: ChannelKind, webhookUrl: z.string().optional(), entra: z.boolean().default(false), enabled: z.boolean().default(true) }),
+        handler: (ctx, input) => {
             checkUrl(input.kind, input.webhookUrl);
-            return present(ctx)(ctx.notify.createChannel(input));
+            return present(ctx.notify.createChannel({ ...input, entra: input.kind === "teams_flow" && input.entra }));
         },
     }),
     defineCapability({
         name: "channels.update",
         title: "Update a channel",
-        description: "Rename a channel, replace its webhook address, or turn it on or off.",
-        input: z.object({ channelId: z.string(), name: z.string().min(1).max(80).optional(), webhookUrl: z.string().optional(), enabled: z.boolean().optional() }),
+        description: "Rename a channel, replace its webhook or flow address, switch Entra sign-in for a flow channel (entra), or turn it on or off. A channel with no address cannot be turned on.",
+        input: z.object({ channelId: z.string(), name: z.string().min(1).max(80).optional(), webhookUrl: z.string().optional(), entra: z.boolean().optional(), enabled: z.boolean().optional() }),
         handler: (ctx, { channelId, ...patch }) => {
             const channel = requireChannel(ctx, channelId);
-            if (patch.webhookUrl !== undefined) {
-                if (channel.kind === "teams_bot") throw new CapabilityError("A bot channel's conversation cannot be changed; add a new channel instead", "invalid_input");
-                checkUrl(channel.kind, patch.webhookUrl);
-            }
-            return present(ctx)(ctx.notify.updateChannel(channelId, patch));
+            if (patch.webhookUrl !== undefined) checkUrl(channel.kind, patch.webhookUrl);
+            if (patch.entra !== undefined && channel.kind !== "teams_flow") throw new CapabilityError("Only a Power Automate flow channel signs in with Entra", "invalid_input");
+            if (patch.enabled && channel.kind !== "mock_teams" && !(patch.webhookUrl ?? channel.webhookUrl)) throw new CapabilityError("Give the channel its address before turning it on", "invalid_input");
+            return present(ctx.notify.updateChannel(channelId, patch));
         },
     }),
     defineCapability({

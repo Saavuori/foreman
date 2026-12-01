@@ -9,8 +9,8 @@ function usage(ctx: Ctx): Map<string, string[]> {
     const add = (name: string, where: string) => used.set(name, [...new Set([...(used.get(name) ?? []), where])]);
     const jira = ctx.work.settings().auth;
     if (jira.type !== "none" && jira.secretName) add(jira.secretName, "Jira connection");
-    const bot = ctx.bot.settings();
-    if (bot.secretName) add(bot.secretName, "Teams bot");
+    const flows = ctx.flows.settings();
+    if (flows.secretName) add(flows.secretName, "Power Automate sign-in");
     const pp = ctx.powerPlatform.settings();
     if (pp.reader.secretName) add(pp.reader.secretName, "Power Platform reader");
     if (pp.operator.secretName) add(pp.operator.secretName, "Power Platform operator");
@@ -19,7 +19,10 @@ function usage(ctx: Ctx): Map<string, string[]> {
         if (spec) for (const name of Vault.references(JSON.stringify(spec.mcpServers))) add(name, `Agent: ${agent.name}`);
         if (spec?.provider?.secretName) add(spec.provider.secretName, `Agent: ${agent.name} (model key)`);
     }
-    for (const c of ctx.connections.list()) for (const name of Vault.references(JSON.stringify([c.mcp, c.cli]))) add(name, `Connection: ${c.name}`);
+    for (const c of ctx.connections.list()) {
+        for (const name of Vault.references(JSON.stringify([c.mcp, c.cli]))) add(name, `Connection: ${c.name}`);
+        if (c.flow) add(c.flow.urlSecret, `Connection: ${c.name} (flow address)`);
+    }
     return used;
 }
 

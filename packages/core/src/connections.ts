@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import { McpServerSpec, type AgentSpec, type PolicyRule } from "./schemas.ts";
-import type { PolicyDecision } from "./policy.ts";
+import { globToRegExp, type PolicyDecision } from "./policy.ts";
 import type { Bus } from "./registry.ts";
 import type { Store } from "./store.ts";
 
@@ -36,7 +36,35 @@ export type CliConfig = z.infer<typeof CliConfig>;
 
 export const JiraAccess = z.object({ writes: z.boolean().default(false) });
 
-export const ConnectionKind = z.enum(["mcp", "cli", "jira"]);
+/** One thing an agent fills in when it calls an action flow. */
+export const FlowField = z.object({
+    name: z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,39}$/, "letters, digits and underscores, starting with a letter"),
+    description: z.string().max(200).default(""),
+    type: z.enum(["string", "number", "boolean"]).default("string"),
+    required: z.boolean().default(true),
+});
+export type FlowField = z.infer<typeof FlowField>;
+
+/** A Power Automate flow agents call as a tool. */
+export const FlowConfig = z.object({
+    /** Name of the stored secret that holds the flow's trigger address: the address is a credential. */
+    urlSecret: z.string().min(1),
+    /** The trigger lets in only named Entra users; Foreman signs in with the settings from flows.configure. */
+    entra: z.boolean().default(false),
+    /** `post`: a message to Teams that Foreman builds; `ask`: a question to a person in Teams; `action`: any flow with its own inputs. */
+    mode: z.enum(["action", "post", "ask"]).default("action"),
+    /** For an action flow: what the agent fills in. */
+    inputs: z.array(FlowField).max(30).default([]),
+    /** What calling it does, for the guardrails: `read` changes nothing, `destructive` deletes or overwrites. */
+    effect: z.enum(["read", "change", "destructive"]).default("change"),
+    /** The approval line, with {{field}} for the agent's inputs, e.g. `Create Planner task "{{title}}"`. */
+    summary: z.string().max(200).default(""),
+    /** How long to wait for a flow that answers 202 before telling the agent it is still running. */
+    waitSeconds: z.number().int().min(0).max(600).default(60),
+});
+export type FlowConfig = z.infer<typeof FlowConfig>;
+
+export const ConnectionKind = z.enum(["mcp", "cli", "jira", "flow"]);
 export type ConnectionKind = z.infer<typeof ConnectionKind>;
 
 export const ConnectionInput = z.object({
@@ -47,6 +75,7 @@ export const ConnectionInput = z.object({
     mcp: McpServerSpec.optional(),
     cli: CliConfig.optional(),
     jira: JiraAccess.optional(),
+    flow: FlowConfig.optional(),
     rules: ConnectionRules.prefault({}),
     /** What a person has to do once, outside Foreman, e.g. sign in. Shown on the connection. */
     setupNote: z.string().max(2000).default(""),
@@ -67,6 +96,8 @@ export interface PresetField {
     hint?: string;
     /** `secret` holds the name of a stored secret; the form stores the value first. */
     type: "text" | "secret" | "boolean";
+    /** The form can fill this field with the address of a practice flow of this kind (mockflows.create). */
+    practice?: "teams" | "action";
     required?: boolean;
     default?: string | boolean;
     placeholder?: string;
@@ -97,6 +128,22 @@ const PAC_RULES: ConnectionRules = {
     ask: [],
     deny: ["pac * delete", "pac * * delete", "pac admin reset", "pac auth create", "pac auth clear", "pac auth delete"],
 };
+
+/** "title, plan, due?" → required strings title and plan, optional due. A `:number` or `:boolean` suffix sets the type. */
+export function parseFlowInputs(text: string): FlowField[] {
+    return text
+        .split(/[,\n]+/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .map((s) => {
+            const m = /^([A-Za-z][A-Za-z0-9_]*)(\?)?(?::(string|number|boolean))?$/.exec(s);
+            if (!m) throw new Error(`“${s}” is not a field name: use letters, digits and underscores, optionally ending in ? (optional) or :number / :boolean`);
+            return FlowField.parse({ name: m[1], required: !m[2], type: m[3] ?? "string" });
+        });
+}
+
+const FLOW_ADDRESS: PresetField = { key: "url", label: "Flow address", hint: "The HTTP URL of the flow's “When an HTTP request is received” trigger. It works like a password.", type: "secret", required: true };
+const FLOW_ENTRA: PresetField = { key: "entra", label: "The trigger lets in only Foreman's Entra app", hint: "“Who can trigger the flow” is set to specific users. Foreman signs in with the app set under Notifications → Power Automate.", type: "boolean", default: false };
 
 export const CONNECTION_PRESETS: ConnectionPreset[] = [
     {
@@ -199,6 +246,55 @@ export const CONNECTION_PRESETS: ConnectionPreset[] = [
             mcp: { type: "stdio", command: "npx", args: ["-y", "@azure/mcp@latest", "server", "start", ...(v.readOnly ? ["--read-only"] : [])], env: optionalEnv([["AZURE_TENANT_ID", str(v.tenantId)], ["AZURE_CLIENT_ID", str(v.clientId)], ["AZURE_CLIENT_SECRET", str(v.clientSecret) ? secretRef(str(v.clientSecret)) : ""]]) },
             rules: { allow: [], ask: [], deny: [] },
             setupNote: "",
+        }),
+    },
+    {
+        id: "teams-post",
+        name: "Post to Teams (Power Automate)",
+        kind: "flow",
+        description: "Lets an agent post a message to a Teams channel or chat through a Power Automate flow. The agent gives a title, text, facts and a link; Foreman builds the card, so an agent cannot add buttons or make something that looks like an approval.",
+        needs: "A flow built from Foreman's “notify and ask” template (Power Automate Premium, for its HTTP trigger).",
+        fields: [{ ...FLOW_ADDRESS, practice: "teams" }, FLOW_ENTRA],
+        build: (v) => ({
+            description: "Posts messages to Teams through a Power Automate flow",
+            flow: FlowConfig.parse({ urlSecret: str(v.url), entra: !!v.entra, mode: "post" }),
+            rules: { allow: ["*"], ask: [], deny: [] },
+            setupNote: "In Power Automate, import Foreman's “notify and ask” flow template (see the notifications guide), choose the Teams channel, save, and paste the trigger's HTTP URL here.",
+        }),
+    },
+    {
+        id: "teams-ask",
+        name: "Ask a person in Teams (Power Automate)",
+        kind: "flow",
+        description: "Lets an agent put a question to a named person (or the flow's channel) in Teams and wait for the answer. It is a question, not an approval: the answer cannot decide anything in Foreman.",
+        needs: "A flow built from Foreman's “notify and ask” template, with its Response set to asynchronous (Power Automate Premium).",
+        fields: [{ ...FLOW_ADDRESS, practice: "teams" }, FLOW_ENTRA],
+        build: (v) => ({
+            description: "Asks people in Teams through a Power Automate flow and waits for the answer",
+            flow: FlowConfig.parse({ urlSecret: str(v.url), entra: !!v.entra, mode: "ask" }),
+            rules: { allow: ["*"], ask: [], deny: [] },
+            setupNote: "Import Foreman's “notify and ask” flow template, turn on “Asynchronous response” in its Response action, save, and paste the trigger's HTTP URL here.",
+        }),
+    },
+    {
+        id: "power-automate",
+        name: "Other Power Automate flow",
+        kind: "flow",
+        description: "Any flow with a “When an HTTP request is received” trigger, called by agents as a tool: open a Planner task, email the service desk, update a list. You say what the agent fills in and what calling it does; the guardrails decide from that.",
+        needs: "A flow with an HTTP trigger (Power Automate Premium). Its trigger schema should accept Foreman's request: { foreman, mode, input }.",
+        fields: [
+            { ...FLOW_ADDRESS, practice: "action" },
+            FLOW_ENTRA,
+            { key: "inputs", label: "What the agent fills in", hint: "Field names separated by commas. End a name with ? if it may be left out, add :number or :boolean for other types. Example: title, plan, due?", type: "text", placeholder: "title, plan, due?" },
+            { key: "summary", label: "Approval line", hint: "What a person reads before approving. {{field}} is replaced by the agent's value.", type: "text", placeholder: "Create Planner task “{{title}}” in {{plan}}" },
+            { key: "changes", label: "Calling it changes something", hint: "Off for a flow that only looks things up: then it runs without asking under every autonomy level.", type: "boolean", default: true },
+            { key: "destructive", label: "Calling it deletes or overwrites something", hint: "Then it is refused until a guardrail rule names it.", type: "boolean", default: false },
+        ],
+        build: (v) => ({
+            description: "A Power Automate flow agents call as a tool",
+            flow: FlowConfig.parse({ urlSecret: str(v.url), entra: !!v.entra, mode: "action", inputs: parseFlowInputs(str(v.inputs)), summary: str(v.summary), effect: v.destructive ? "destructive" : v.changes === false ? "read" : "change" }),
+            rules: { allow: [], ask: [], deny: [] },
+            setupNote: "In the flow, read the agent's values from triggerBody()?['input'], and end with a Response action whose body says what happened. Turn on “Asynchronous response” if it takes more than a minute.",
         }),
     },
     {
@@ -327,11 +423,17 @@ export interface CliTool {
     name: string;
     connection: Connection;
 }
+/** A Power Automate flow as one agent sees it during a run. */
+export interface FlowTool {
+    name: string;
+    connection: Connection;
+}
 
 /** What applying an agent's connections to its spec produced. */
 export interface AppliedConnections {
     spec: AgentSpec;
     cliTools: CliTool[];
+    flowTools: FlowTool[];
     used: { id: string; name: string; kind: ConnectionKind }[];
     missing: string[];
 }
@@ -340,6 +442,20 @@ export interface AppliedConnections {
 export type McpProbe = (server: McpServerSpec, signal: AbortSignal) => Promise<string[]>;
 
 export const cliToolName = (key: string) => `run_${key.replace(/-/g, "_")}`;
+export const flowToolName = (key: string) => `flow_${key.replace(/-/g, "_")}`;
+
+/**
+ * A flow connection's own verdict on its tool, or null. Its rules are globs on the tool's name, so
+ * "*" means this flow. A destructive flow is never allowed by its connection, only by an agent's rule.
+ */
+export function flowDecision(c: Connection, toolName: string): PolicyDecision | null {
+    for (const action of ["deny", "ask", "allow"] as const) {
+        if (action === "allow" && c.flow?.effect === "destructive") continue;
+        const hit = c.rules[action].find((p) => globToRegExp(p).test(toolName));
+        if (hit) return { action, reason: `connection rule "${hit}" → ${action}` };
+    }
+    return null;
+}
 
 export class ConnectionHub {
     constructor(
@@ -408,6 +524,7 @@ export class ConnectionHub {
     apply(spec: AgentSpec): AppliedConnections {
         const out: AgentSpec = { ...spec, tools: [...spec.tools], mcpServers: { ...spec.mcpServers }, policy: { ...spec.policy, rules: [...spec.policy.rules] } };
         const cliTools: CliTool[] = [];
+        const flowTools: FlowTool[] = [];
         const used: AppliedConnections["used"] = [];
         const missing: string[] = [];
         const extraRules: PolicyRule[] = [];
@@ -427,10 +544,12 @@ export class ConnectionHub {
                 extraRules.push(...rulesFor(c.rules, (p) => `mcp:${c.key}-${p}`, c.name));
             } else if (c.kind === "cli" && c.cli) {
                 cliTools.push({ name: cliToolName(c.key), connection: c });
+            } else if (c.kind === "flow" && c.flow) {
+                flowTools.push({ name: flowToolName(c.key), connection: c });
             }
         }
         out.policy.rules.push(...extraRules);
-        return { spec: out, cliTools, used, missing };
+        return { spec: out, cliTools, flowTools, used, missing };
     }
 
     private uniqueKey(name: string) {
@@ -448,6 +567,7 @@ function rulesFor(rules: ConnectionRules, match: (pattern: string) => string, na
 function check(input: ConnectionInput) {
     if (input.kind === "mcp" && !input.mcp) throw new Error("An MCP connection needs its server settings (mcp)");
     if (input.kind === "cli" && !input.cli) throw new Error("A command-line connection needs its program (cli.command)");
+    if (input.kind === "flow" && !input.flow) throw new Error("A flow connection needs the flow's settings (flow.urlSecret: the stored secret holding its address)");
 }
 
 function toConnection(row: any): Connection {
