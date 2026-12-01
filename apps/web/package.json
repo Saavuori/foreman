@@ -8,6 +8,7 @@
     "@fontsource/barlow-condensed": "^5.1.0",
     "@fontsource/ibm-plex-mono": "^5.1.0",
     "@fontsource/ibm-plex-sans": "^5.1.0",
+    "@foreman/town": "*",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },

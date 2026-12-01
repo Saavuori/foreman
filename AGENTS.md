@@ -19,6 +19,7 @@ Read this file first, then the guide for the part you are changing:
 | The Copilot SDK adapter | [packages/runtime-copilot/AGENTS.md](packages/runtime-copilot/AGENTS.md) |
 | HTTP server, MCP endpoint, mock Jira/Teams routes, demo mode | [apps/server/AGENTS.md](apps/server/AGENTS.md) |
 | The web UI | [apps/web/AGENTS.md](apps/web/AGENTS.md) |
+| The Town page (3D view of agents at work) | [packages/town/AGENTS.md](packages/town/AGENTS.md) |
 
 `README.md` is the user-facing description. `PLAN.md` and `PLAN-2-work-queue.md` are the
 design and build order; all of plan 2 (slices A–F) is built. `PLAN-3-power-platform.md` is the
@@ -31,6 +32,7 @@ packages/core             Everything that is not transport or pixels: store, eng
                           work queue, Jira client + mock, Power Platform client + practice
                           tenant, notifications, vault, capabilities
 packages/runtime-copilot  Adapter that runs agents on the GitHub Copilot SDK
+packages/town             The Town page's 3D view (Three.js) and the Foreman → town translator
 apps/server               Fastify: /api/rpc, /api/stream (SSE), /mcp, /hooks, /mock/*, static UI
 apps/web                  React 19 + Vite UI, hand-written CSS
 spike/                    Throwaway SDK experiments. Not part of the app; do not build on it

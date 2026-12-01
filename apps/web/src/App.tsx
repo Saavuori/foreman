@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { getCapabilities, go, onUnauthorised, setToken, useLive, useRoute, useRpc } from "./api.ts";
 import { AgentStudio, NewAgent } from "./pages/AgentStudio.tsx";
 import { Connect } from "./pages/Connect.tsx";
@@ -12,9 +12,13 @@ import { Secrets } from "./pages/Secrets.tsx";
 import { PowerPlatform } from "./pages/PowerPlatform.tsx";
 import { Lamp, Modal, ToastProvider } from "./ui.tsx";
 
+// The town brings in a 3D renderer; load it only when someone opens the page.
+const Town = lazy(() => import("./pages/Town.tsx").then((m) => ({ default: m.Town })));
+
 const NAV = [
     { path: "/", label: "Board", match: "" },
     { path: "/work", label: "Work", match: "work" },
+    { path: "/town", label: "Town", match: "town" },
     { path: "/agents", label: "Agents", match: "agents" },
     { path: "/connections", label: "Connections", match: "connections" },
     { path: "/runs", label: "Runs", match: "runs" },
@@ -33,6 +37,12 @@ function Page({ route }: { route: string[] }) {
             return <Home />;
         case "work":
             return id === "batch" ? <Work batchId={route[2] ?? ""} /> : id === "setup" ? <Work view="setup" /> : <Work itemId={id} />;
+        case "town":
+            return (
+                <Suspense fallback={<div className="page"><p className="muted">Building the town…</p></div>}>
+                    <Town />
+                </Suspense>
+            );
         case "agents":
             return id === "new" ? <NewAgent /> : id ? <AgentStudio key={id} agentId={id} /> : <Agents />;
         case "connections":

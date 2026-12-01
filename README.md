@@ -83,6 +83,23 @@ Over MCP: `batches_*`, `work_flow`, `work_timeline`.
 The demo had been running for only a few minutes when these were taken, so Flow has a single day
 of data and the Timeline a few minutes of runs.
 
+## Town
+
+The **Town** page shows the same live activity as a small isometric 3D town. Foreman is the Town Hall,
+each agent a workshop, and each service the agents touch (Jira, Power Platform, Teams, Azure,
+Confluence, any MCP server) gets its own building the first time it is used. Every tool call is a
+worker walking to that building and back, with a tag saying what it is doing ("get issue · PLAT-12",
+"✓ access grant · HR Dev"); work arrives as a messenger from the Town Hall, a finished run sends back
+a crate, and an agent waiting on a person gets the amber label. The **Tools used** list beside it
+counts every service the agents have called, with failures and the last action.
+
+Pick **Classic** or **Lair** for the look; **Christmas** adds snow, a lit tree and Santa hats, and is
+on by default from 20 November to 6 January. Drag to move around, scroll or pinch to zoom, Q and E to
+turn. The page reads only what the other pages read (`agents.list`, `runs.list`, `runs.events`,
+`work.list`), so it adds nothing to the API.
+
+![Town: workshops for the demo's agents, workers carrying out tool calls with tags, and the Tools used list](docs/screenshots/town.png)
+
 ## Connecting a real Jira
 
 Under **Work → Routing & intake → Jira connection**, enter the site address and how to sign in:
@@ -225,6 +242,7 @@ the server, the web UI and the Copilot adapter.
 |---|---|
 | `packages/core` | Domain model, capability registry, run engine, policy, triggers, mock runtime, SQLite store |
 | `packages/runtime-copilot` | Copilot SDK adapter |
+| `packages/town` | The Town page's 3D view (Three.js) and the Foreman → town translator |
 | `apps/server` | HTTP API, live stream, webhooks, MCP server, demo mode |
 | `apps/web` | React UI |
 | `spike` | The first SDK spike and its findings |

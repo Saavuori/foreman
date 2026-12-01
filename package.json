@@ -10,7 +10,7 @@
     "start": "npm run start -w @foreman/server",
     "demo": "npm run demo -w @foreman/server",
     "test": "vitest run",
-    "typecheck": "tsc -p tsconfig.json"
+    "typecheck": "tsc -p tsconfig.json && tsc -p packages/town/tsconfig.json"
   },
   "devDependencies": {
     "concurrently": "^9.1.0",

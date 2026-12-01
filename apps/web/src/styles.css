@@ -2046,3 +2046,189 @@ table.grid th.num {
         margin-left: 36px;
     }
 }
+
+/* ── Town ────────────────────────────────────────────────────────────────── */
+/* The 3D town and its labels. The scene draws its own sky; everything on top uses the tokens. */
+.town-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 300px;
+    gap: 16px;
+    align-items: start;
+}
+.town-stage {
+    position: relative;
+    height: calc(100vh - 230px);
+    min-height: 420px;
+    padding: 0;
+    overflow: hidden;
+}
+.town-stage canvas {
+    display: block;
+    touch-action: none;
+    cursor: grab;
+}
+.town-stage .empty {
+    position: absolute;
+    inset: 0;
+    margin: auto;
+    height: fit-content;
+    max-width: 420px;
+}
+.town-labels {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    overflow: hidden;
+}
+.town-labels .label {
+    position: absolute;
+    left: 0;
+    top: 0;
+    white-space: nowrap;
+    will-change: transform;
+}
+.town-labels .pill {
+    position: relative;
+    background: var(--surface);
+    color: var(--ink);
+    border-radius: var(--r);
+    padding: 3px 8px 4px;
+    font: 12px/1.25 var(--body);
+    box-shadow: var(--shadow);
+}
+.town-labels .pill::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    bottom: -4px;
+    width: 8px;
+    height: 8px;
+    background: inherit;
+    transform: translateX(-50%) rotate(45deg);
+}
+.town-labels .t {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-weight: 600;
+}
+.town-labels .s {
+    font-size: 11px;
+    color: var(--ink-3);
+}
+.town-labels .dot {
+    display: inline-block;
+    flex: none;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+}
+.town-labels .quiet {
+    opacity: 0.6;
+}
+/* Waiting on a person: the board's hi-vis colour and hazard stripe, nothing else uses them here. */
+.town-labels .waiting .pill {
+    background: var(--hivis-wash);
+    color: var(--hivis-ink);
+    padding-left: 14px;
+    overflow: hidden;
+}
+.town-labels .waiting .pill::before {
+    content: "";
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 6px;
+    background: repeating-linear-gradient(-45deg, var(--hivis) 0 4px, #16202b 4px 8px);
+}
+.town-labels .waiting .s {
+    color: var(--hivis-ink);
+}
+.town-labels .site .pill {
+    background: var(--ink);
+    color: var(--surface);
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 7px;
+}
+.town-labels .svc.busy .pill {
+    box-shadow: 0 0 0 2px var(--run), var(--shadow);
+}
+.town-labels .task .pill {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11px;
+    padding: 2px 7px 3px;
+}
+.town-labels .task .dot {
+    width: 7px;
+    height: 7px;
+}
+.town-labels .task.ok .pill {
+    background: var(--go-wash);
+}
+.town-labels .task.fail .pill {
+    background: var(--stop-wash);
+    color: var(--stop);
+}
+.town-tools {
+    list-style: none;
+    margin: 0;
+    padding: 6px;
+    display: grid;
+    gap: 2px;
+    max-height: calc(100vh - 300px);
+    overflow: auto;
+}
+.town-tools li {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 8px;
+    border-radius: var(--r);
+    min-width: 0;
+}
+.town-tools li > .grow {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+.town-tools li .muted {
+    font-size: 12px;
+}
+.town-tools li.busy {
+    background: var(--run-wash);
+}
+.town-tools li.internal {
+    opacity: 0.6;
+}
+.town-swatch {
+    flex: none;
+    width: 10px;
+    height: 10px;
+    border-radius: 3px;
+}
+.town-count {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    font-variant-numeric: tabular-nums;
+}
+.town-count em {
+    font-style: normal;
+    font-size: 11px;
+    color: var(--stop);
+}
+@media (max-width: 900px) {
+    .town-layout {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .town-stage {
+        height: 62vh;
+        min-height: 320px;
+    }
+    .town-labels .s,
+    .town-labels .task {
+        display: none;
+    }
+}

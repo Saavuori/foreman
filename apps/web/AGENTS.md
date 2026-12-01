@@ -27,6 +27,8 @@ first.
 | `src/pages/Secrets.tsx` | Secrets |
 | `src/pages/PowerPlatform.tsx` | Power Platform: connection (reader and operator identities), environments and protection, which agents use it |
 | `src/pages/Connect.tsx` | MCP connection details and the capability console |
+| `src/pages/Town.tsx` | The Town: mounts `TownView` from `@foreman/town`, the theme and Christmas switches, the Tools used list. Lazy-loaded |
+| `src/town/feed.ts` | Feeds the town from capabilities and live topics (see [packages/town/AGENTS.md](../../packages/town/AGENTS.md)) |
 
 ## Data: one way in, one way out
 
@@ -46,6 +48,8 @@ await run(() => rpc("work.hold", { itemId, held: true }), "Held");     // write,
 - **`useAction()`** runs a write, shows failures as a toast, returns `undefined` on failure and
   exposes `busy` for disabling buttons. Give it a success message when the result is not
   otherwise visible.
+- **`onTopic(topic, fn)`** calls `fn` when the server publishes a topic, for views that keep
+  their own incremental state (the town) instead of refetching a whole capability.
 - **`useTick(ms)`** re-renders on a timer, for relative times ("12s ago").
 - Because of live updates, do not copy server data into state to "keep" it. Local state is for
   form drafts and view choices only. Forms that edit settings copy the server value once (see
