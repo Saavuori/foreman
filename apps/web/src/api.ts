@@ -159,6 +159,18 @@ export function useRpc<T = any>(name: string | null, input: unknown = {}, topics
     return { data: state.data, error: state.error, loading: state.loading, reload: load };
 }
 
+/**
+ * Call `fn` whenever the server publishes `topic` (see `useRpc` for the topics). For views that keep
+ * their own incremental state, such as the town, where refetching a whole capability on every
+ * event would not do. Returns a function that stops listening.
+ */
+export function onTopic(topic: string, fn: () => void): () => void {
+    if (!topicListeners.has(topic)) topicListeners.set(topic, new Set());
+    topicListeners.get(topic)!.add(fn);
+    void stream();
+    return () => void topicListeners.get(topic)?.delete(fn);
+}
+
 // ── Hash router ────────────────────────────────────────────────────────────
 const parse = () => (location.hash.replace(/^#/, "") || "/").split("?")[0]!.split("/").filter(Boolean);
 export function useRoute(): string[] {
