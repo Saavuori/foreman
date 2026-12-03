@@ -42,7 +42,7 @@ export { Vault } from "./vault.ts";
 export { BatchHub, type Batch, type BatchProgress } from "./batches.ts";
 export { flowMetrics, runTimeline } from "./flow.ts";
 export * from "./tools.ts";
-export { CONNECTION_PRESETS, ConnectionHub, ConnectionInput, ConnectionRules, cliDecision, commandMatches, splitArgs, type Connection, type ConnectionPreset, type McpProbe } from "./connections.ts";
+export { CONNECTION_PRESETS, ConnectionHub, ConnectionInput, ConnectionRules, cliDecision, commandMatches, splitArgs, type Connection, type ConnectionPreset, type McpProbe, type McpToolInfo } from "./connections.ts";
 export { AGENT_TEMPLATES, loadSamples, removeSamples, setupStatus, type AgentTemplate, type SetupStep } from "./onboarding.ts";
 export { WorkHub, defaultRank, ruleMatches } from "./work.ts";
 export * from "./notify.ts";

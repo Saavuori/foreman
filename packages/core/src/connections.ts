@@ -115,6 +115,13 @@ export interface ConnectionPreset {
 }
 
 const str = (v: string | boolean | undefined) => (typeof v === "string" ? v.trim() : "");
+/** Microsoft Learn's own cap on a search answer, as a query parameter. */
+function tokenBudget(v: string | boolean | undefined): string {
+    const n = str(v);
+    if (!n) return "";
+    if (!/^\d{3,6}$/.test(n)) throw new Error("Most tokens per search answer is a whole number, such as 2000");
+    return `?maxTokenBudget=${n}`;
+}
 const secretRef = (name: string) => `{{secret:${name}}}`;
 const optionalEnv = (pairs: [string, string][]): Record<string, string> => Object.fromEntries(pairs.filter(([, v]) => v));
 
@@ -353,25 +360,64 @@ export const CONNECTION_PRESETS: ConnectionPreset[] = [
         }),
     },
     {
+        id: "microsoft-learn",
+        name: "Microsoft Learn",
+        kind: "mcp",
+        description: "Microsoft's official documentation and code samples through the Microsoft Learn MCP server: search, fetch a whole page, find code samples. Public and read only, so its tools run without asking.",
+        needs: "The server must reach learn.microsoft.com. The Copilot runtime (a Copilot account or the agent's own model key): MCP servers do not load in the simulator.",
+        fields: [{ key: "maxTokenBudget", label: "Most tokens per search answer", hint: "Caps how much one search returns, to keep the agent's context small. Empty leaves it to the server.", type: "text", placeholder: "2000" }],
+        build: (v) => ({
+            description: "Microsoft Learn documentation and code samples, read only",
+            mcp: { type: "http", url: `https://learn.microsoft.com/api/mcp${tokenBudget(v.maxTokenBudget)}`, headers: {} },
+            rules: { allow: ["*"], ask: [], deny: [] },
+            setupNote: "",
+        }),
+    },
+    {
+        id: "microsoft-release-communications",
+        name: "Microsoft release communications",
+        kind: "mcp",
+        description: "The Microsoft 365 roadmap and Azure updates through Microsoft's release communications MCP server: recent items, or one by its id. Public and read only, so its tools run without asking.",
+        needs: "The server must reach www.microsoft.com. The Copilot runtime (a Copilot account or the agent's own model key): MCP servers do not load in the simulator.",
+        fields: [],
+        build: () => ({
+            description: "Microsoft 365 roadmap and Azure updates, read only",
+            mcp: { type: "http", url: "https://www.microsoft.com/releasecommunications/mcp", headers: {} },
+            rules: { allow: ["*"], ask: [], deny: [] },
+            setupNote: "",
+        }),
+    },
+    {
         id: "custom-mcp",
         name: "Other MCP server",
         kind: "mcp",
-        description: "Any MCP server: a program the server starts (stdio) or an address (http).",
+        description: "Any MCP server: an address (http), or a program the server starts (stdio). Say which of its tools only read; those run without asking, and the rest follow the agent's autonomy.",
         needs: "The Copilot runtime (a Copilot account or the agent's own model key): MCP servers do not load in the simulator.",
         fields: [
-            { key: "command", label: "Program (stdio)", hint: "For a server Foreman starts, e.g. npx. Leave empty for an address.", type: "text", placeholder: "npx" },
+            { key: "url", label: "Address (http)", hint: "For a server that is already running, e.g. a vendor's hosted MCP server.", type: "text", placeholder: "https://example.com/mcp" },
+            { key: "command", label: "Program (stdio)", hint: "For a server Foreman starts, e.g. npx. Leave empty when you gave an address.", type: "text", placeholder: "npx" },
             { key: "args", label: "Arguments", type: "text", placeholder: "-y @some/mcp-server" },
-            { key: "url", label: "Address (http)", hint: "For a server that is already running.", type: "text", placeholder: "https://example.com/mcp" },
-            { key: "token", label: "Bearer token", hint: "Sent as the Authorization header to an http server.", type: "secret" },
+            { key: "token", label: "Key or token", hint: "Only if the server needs one.", type: "secret" },
+            { key: "tokenIn", label: "Where the key goes", hint: "For an address: the header name. Authorization (the default) sends “Bearer <key>”; any other header, such as X-Api-Key, sends the key alone. For a program: the environment variable it reads, such as API_KEY.", type: "text", placeholder: "Authorization" },
+            { key: "readTools", label: "Tools that only read", hint: "Tool names separated by commas; * matches anything. They run without asking. Press Test after saving to see the names.", type: "text", placeholder: "search_*, get_*" },
         ],
-        build: (v) => ({
-            description: str(v.url) ? `MCP server at ${str(v.url)}` : `MCP server: ${str(v.command)} ${str(v.args)}`.trim(),
-            mcp: str(v.url)
-                ? { type: "http", url: str(v.url), headers: optionalEnv([["Authorization", str(v.token) ? `Bearer ${secretRef(str(v.token))}` : ""]]) }
-                : { type: "stdio", command: str(v.command), args: splitArgs(str(v.args)), env: {} },
-            rules: { allow: [], ask: [], deny: [] },
-            setupNote: "",
-        }),
+        build: (v) => {
+            const url = str(v.url);
+            const command = str(v.command);
+            if (!url && !command) throw new Error("Give the server's address, or the program that starts it");
+            if (url && !/^https?:\/\/[^/]/i.test(url)) throw new Error("The address must start with https:// (or http:// for a server on this machine)");
+            const token = str(v.token);
+            const where = str(v.tokenIn) || (url ? "Authorization" : "");
+            if (token && !url && !where) throw new Error("Say which environment variable the program reads the key from");
+            if (where && !/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(where)) throw new Error(`“${where}” is not a header or variable name: letters, digits, - and _`);
+            const value = token ? (url && where.toLowerCase() === "authorization" ? `Bearer ${secretRef(token)}` : secretRef(token)) : "";
+            return {
+                description: url ? `MCP server at ${url}` : `MCP server: ${command} ${str(v.args)}`.trim(),
+                mcp: url ? { type: "http", url, headers: optionalEnv([[where, value]]) } : { type: "stdio", command, args: splitArgs(str(v.args)), env: optionalEnv([[where, value]]) },
+                rules: { allow: str(v.readTools).split(/[,\s]+/).filter(Boolean), ask: [], deny: [] },
+                setupNote: "",
+            };
+        },
     },
 ];
 
@@ -482,7 +528,18 @@ export interface AppliedConnections {
 }
 
 /** Start an MCP server (secrets already filled in) and list its tool names. */
-export type McpProbe = (server: McpServerSpec, signal: AbortSignal) => Promise<string[]>;
+export type McpProbe = (server: McpServerSpec, signal: AbortSignal) => Promise<McpToolInfo[]>;
+
+/**
+ * A tool as the MCP server describes it. readOnly and destructive are the server's own hints: shown
+ * to people, never used by the guardrails, which go by the connection's rules alone.
+ */
+export interface McpToolInfo {
+    name: string;
+    description?: string;
+    readOnly?: boolean;
+    destructive?: boolean;
+}
 
 /**
  * Keys a connection may not take. An MCP connection's key is its server name, and the Copilot
@@ -555,13 +612,13 @@ export class ConnectionHub {
      * An MCP server's tools are only known once it has been started, so the names from the last
      * successful test are kept for people to see without starting it again.
      */
-    rememberTools(id: string, tools: string[]) {
+    rememberTools(id: string, tools: McpToolInfo[]) {
         this.store.db.prepare("INSERT INTO connection_tools (connection_id, tools, checked_at) VALUES (?,?,?) ON CONFLICT (connection_id) DO UPDATE SET tools = excluded.tools, checked_at = excluded.checked_at").run(id, JSON.stringify(tools), new Date().toISOString());
         this.bus.emit("change", "connections");
     }
-    knownTools(id: string): { tools: string[]; checkedAt: string } | null {
+    knownTools(id: string): { tools: McpToolInfo[]; checkedAt: string } | null {
         const row = this.store.db.prepare("SELECT tools, checked_at FROM connection_tools WHERE connection_id = ?").get(id) as { tools: string; checked_at: string } | undefined;
-        return row ? { tools: JSON.parse(row.tools), checkedAt: row.checked_at } : null;
+        return row ? { tools: (JSON.parse(row.tools) as (McpToolInfo | string)[]).map((t) => (typeof t === "string" ? { name: t } : t)), checkedAt: row.checked_at } : null;
     }
 
     /** Agents whose active revision uses a connection. */

@@ -9,6 +9,7 @@ import { Empty, ErrorBanner } from "../ui.tsx";
 const TOPICS = ["connections", "agents", "work", "powerplatform", "notify"];
 const STATE_LAMP: Record<string, string> = { ready: "ok", practice: "review", attention: "error", not_set_up: "queued" };
 const EFFECT_LABEL: Record<string, string> = { read: "reads", change: "changes", destructive: "destructive" };
+const RULE_LABEL: Record<string, string> = { allow: "runs without asking", ask: "asks a person first", deny: "never allowed" };
 
 function StateLamp({ integration: i }: { integration: any }) {
     return (
@@ -186,11 +187,12 @@ function ToolTable({ integration: i }: { integration: any }) {
                                                     {t.description}
                                                 </button>
                                             ) : (
-                                                <span className="muted">As the MCP server describes it</span>
+                                                <span className="muted">The server gave no description</span>
                                             )}
                                         </td>
-                                        <td>
-                                            <Effect effect={t.effect} />
+                                        <td style={{ whiteSpace: "nowrap" }}>
+                                            {t.effect || !t.rule ? <Effect effect={t.effect} /> : null}
+                                            {t.rule ? <div className="hint" title="By the connection's own rules. An agent's guardrail rules come first.">{RULE_LABEL[t.rule]}</div> : null}
                                         </td>
                                         {sources.size > 1 || !sources.has("Foreman") ? <td>{t.source}</td> : null}
                                     </tr>
@@ -248,10 +250,16 @@ function Configuration({ integration: i }: { integration: any }) {
                     <ConnectionList ids={ids} presets={i.presets} addLabel="Connect GitHub" empty="Use a fine-grained token limited to the repositories the agents need." />
                 </Section>
             );
+        case "mcp":
+            return (
+                <Section title="Connections" hint="A hosted server needs only its address; one Foreman starts needs its program on the server. Its tools are listed once it has started: Foreman starts it when you add it, and again when you press Test.">
+                    <ConnectionList ids={ids} presets={i.presets} addLabel="Add an MCP server" empty="Microsoft Learn and Microsoft's release communications are public and need no sign-in." />
+                </Section>
+            );
         default:
             return (
-                <Section title="Connections" hint="Command lines, MCP servers and Power Automate flows, each set up once with its rules.">
-                    <ConnectionList ids={ids} presets={i.presets} empty="Add the Azure CLI, a Power Automate flow or any MCP server." />
+                <Section title="Connections" hint="Command lines and Power Automate flows, each set up once with its rules.">
+                    <ConnectionList ids={ids} presets={i.presets} empty="Add the Azure CLI, a Power Automate flow or another command-line tool." />
                 </Section>
             );
     }

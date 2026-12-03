@@ -47,7 +47,7 @@ export const connectionCapabilities = [
         name: "connections.presets",
         title: "Connection presets",
         description:
-            "Ready-made connections: Jira (Foreman's own tools), Confluence Data Center or Cloud (mcp-atlassian MCP server), GitHub (GitHub's MCP server, or the gh command line), Azure CLI, Power Platform CLI, the Azure MCP server, Power Automate flows (post to Teams, ask a person in Teams, or any flow with an HTTP trigger), and any other command-line tool or MCP server. A field marked practice can be filled with the address from mockflows.create. Each lists the fields to fill in and what it needs on the server. Create one with connections.create { preset, name, values }.",
+            "Ready-made connections: Jira (Foreman's own tools), Confluence Data Center or Cloud (mcp-atlassian MCP server), GitHub (GitHub's MCP server, or the gh command line), Microsoft Learn and Microsoft release communications (hosted MCP servers, no sign-in), Azure CLI, Power Platform CLI, the Azure MCP server, Power Automate flows (post to Teams, ask a person in Teams, or any flow with an HTTP trigger), and any other command-line tool or MCP server. A field marked practice can be filled with the address from mockflows.create. Each lists the fields to fill in and what it needs on the server. Create one with connections.create { preset, name, values }.",
         readOnly: true,
         input: z.object({}),
         handler: () => CONNECTION_PRESETS.map(({ build: _build, ...p }) => p),
@@ -178,8 +178,8 @@ export const connectionCapabilities = [
                 const server = c.mcp!;
                 const resolved = server.type === "stdio" ? { ...server, env: Object.fromEntries(Object.entries(server.env).map(([k, v]) => [k, ctx.vault.resolve(v)])) } : { ...server, headers: Object.fromEntries(Object.entries(server.headers).map(([k, v]) => [k, ctx.vault.resolve(v)])) };
                 const tools = await probe(resolved, AbortSignal.timeout(90_000));
-                ctx.connections.rememberTools(c.id, tools);
-                return { ok: true, detail: `Started; it offers ${tools.length} tool${tools.length === 1 ? "" : "s"}.`, tools };
+                ctx.connections.rememberTools(c.id, tools.map((t) => ({ ...t, description: t.description?.slice(0, 600) })));
+                return { ok: true, detail: `Started; it offers ${tools.length} tool${tools.length === 1 ? "" : "s"}.`, tools: tools.map((t) => t.name) };
             } catch (e) {
                 return { ok: false, detail: ctx.vault.scrub(e instanceof Error ? e.message : String(e)).slice(0, 600) };
             }
