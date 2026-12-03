@@ -5,16 +5,20 @@
  * Built for a few agents and many services: 6 workshop lots on an inner ring, 12 service sites on the
  * outer ring. Both are handed out in first-come order, most visible spots first, so a small session
  * fills the front of town.
+ *
+ * The rings are spaced so that a workshop, the services beside it and their labels do not crowd each
+ * other: service sites 20° apart sit about 7 units apart, workshops about 13. Scenery around the
+ * island (rocks, clouds, the volcano) is placed relative to ISLAND_R.
  */
 
-export const ISLAND_R = 18;
-export const PLAZA_R = 4.4;
-export const RING_R = 6.8;
-export const LOT_R = 10.2;
-export const LOT_DOOR_R = 8.3;
+export const ISLAND_R = 24;
+export const PLAZA_R = 5.2;
+export const RING_R = 8.6;
+export const LOT_R = 13.2;
+export const LOT_DOOR_R = LOT_R - 1.9;
 export const LOT_COUNT = 6;
-export const SITE_R = 14.3;
-export const SITE_DOOR_R = 12.4;
+export const SITE_R = 19.4;
+export const SITE_DOOR_R = SITE_R - 1.9;
 export const HALL_DOOR_R = 2.9;
 export const SPOKE_ANGLES = [45, 135, 225, 315] as const;
 

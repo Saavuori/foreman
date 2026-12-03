@@ -2097,18 +2097,92 @@ table.grid th.num {
 
 /* ── Town ────────────────────────────────────────────────────────────────── */
 /* The 3D town and its labels. The scene draws its own sky; everything on top uses the tokens. */
-.town-layout {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 300px;
+/* The town takes the whole main area: a thin bar on top, the scene below it, the rest floats on the scene. */
+.town-page {
+    max-width: none;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 14px 18px 18px;
+}
+.town-bar {
+    display: flex;
+    align-items: center;
     gap: 16px;
-    align-items: start;
+    min-width: 0;
+}
+.town-bar h1 {
+    font: 600 28px/1 var(--display);
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+}
+.town-bar p {
+    color: var(--ink-3);
+    min-width: 0;
+}
+.town-bar .row {
+    flex: none;
+}
+.town-layout {
+    position: relative;
+    flex: 1;
+    min-height: 360px;
 }
 .town-stage {
-    position: relative;
-    height: calc(100vh - 230px);
-    min-height: 420px;
+    position: absolute;
+    inset: 0;
     padding: 0;
     overflow: hidden;
+}
+.town-hint {
+    position: absolute;
+    left: 12px;
+    bottom: 10px;
+    max-width: min(60ch, calc(100% - 360px));
+    padding: 4px 9px;
+    border-radius: var(--r);
+    background: color-mix(in srgb, var(--surface) 82%, transparent);
+    pointer-events: none;
+}
+.town-ledger {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    width: 300px;
+    max-height: calc(100% - 24px);
+    display: flex;
+    flex-direction: column;
+    box-shadow: var(--shadow);
+}
+.town-ledger.closed {
+    width: auto;
+}
+.town-ledger.closed .card-head {
+    border-bottom: 0;
+}
+.town-ledger h2 {
+    font: 600 15px/1 var(--display);
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+    white-space: nowrap;
+}
+.town-ledger h2 .mono {
+    margin-left: 4px;
+    font: 500 12px/1 var(--mono);
+    letter-spacing: 0;
+}
+/* Small, so the list covers as little of the town as it can before there is anything in it. */
+.town-ledger .empty {
+    padding: 10px 14px 12px;
+    text-align: left;
+    font-size: 12.5px;
+}
+.town-ledger .empty strong {
+    font: 600 13px/1.3 var(--body);
+    letter-spacing: 0;
+    text-transform: none;
+    margin-bottom: 2px;
 }
 .town-stage canvas {
     display: block;
@@ -2134,6 +2208,12 @@ table.grid th.num {
     top: 0;
     white-space: nowrap;
     will-change: transform;
+    transform-origin: 0 0;
+    transition: opacity 0.18s;
+}
+/* A less important label that would cover another steps aside until there is room. */
+.town-labels .label.tucked {
+    opacity: 0;
 }
 .town-labels .pill {
     position: relative;
@@ -2141,7 +2221,7 @@ table.grid th.num {
     color: var(--ink);
     border-radius: var(--r);
     padding: 3px 8px 4px;
-    font: 12px/1.25 var(--body);
+    font: 12.5px/1.25 var(--body);
     box-shadow: var(--shadow);
 }
 .town-labels .pill::after {
@@ -2225,7 +2305,7 @@ table.grid th.num {
     padding: 6px;
     display: grid;
     gap: 2px;
-    max-height: calc(100vh - 300px);
+    min-height: 0;
     overflow: auto;
 }
 .town-tools li {
@@ -2267,13 +2347,50 @@ table.grid th.num {
     font-size: 11px;
     color: var(--stop);
 }
-@media (max-width: 900px) {
-    .town-layout {
-        grid-template-columns: minmax(0, 1fr);
+@media (max-width: 1100px) {
+    .town-bar p {
+        display: none;
     }
+}
+/* Narrow: the page scrolls again, with the scene first and the list of tools below it. */
+@media (max-width: 900px) {
+    .town-page {
+        height: auto;
+        padding: 14px 12px 32px;
+    }
+    .town-bar {
+        flex-wrap: wrap;
+        gap: 10px;
+    }
+    .town-bar .row {
+        flex: 1 1 100%;
+        flex-wrap: wrap;
+    }
+    .town-layout {
+        flex: none;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        min-height: 0;
+    }
+    /* The island is about 1.4 times wider than tall, so a portrait screen needs no more height than its width. */
     .town-stage {
-        height: 62vh;
-        min-height: 320px;
+        position: relative;
+        inset: auto;
+        height: clamp(320px, 100vw, 62vh);
+    }
+    .town-hint {
+        position: static;
+        max-width: none;
+        background: none;
+        padding: 0;
+    }
+    .town-ledger,
+    .town-ledger.closed {
+        position: static;
+        width: auto;
+        max-height: none;
+        box-shadow: none;
     }
     .town-labels .s,
     .town-labels .task {

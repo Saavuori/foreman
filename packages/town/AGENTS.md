@@ -74,6 +74,20 @@ on automatically from 20 November to 6 January. The page remembers the viewer's 
 `localStorage` (`foreman.town.*`). Characters are original designs; do not imitate characters from
 films or games.
 
+## Framing and labels
+
+- **The camera fits the island to the stage** (`render/camera.ts`): whatever the stage's shape, the
+  island fills it, and it stays fitted through resizes until the viewer pans or zooms; F or the page's
+  "Fit town" button brings that back. The page passes the corner the Tools used list covers
+  (`setOverlay`), and the fitted view moves the island left and shrinks it only as far as needed to
+  keep clear of it.
+- **Sizes come from `world/layout.ts`.** Scenery around the island (floating rocks, clouds, the
+  volcano, snow, the shadow area) is placed relative to `ISLAND_R`; change the radii there, not in the
+  renderer. Walking speed in the director was raised with the town's size.
+- **Labels have an importance** (`LabelPriority` in `render/labels.ts`): a waiting agent, agents and
+  the hall always show (stacking if two land in one place); service names, the quest board and worker
+  tags fade out while they would cover a more important label. A new kind of label needs a priority.
+
 ## Rules that are easy to break
 
 - **Colours.** The 3D scene has its own palette; anything drawn in the DOM (labels, the Tools used

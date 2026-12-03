@@ -166,29 +166,32 @@ export class Town {
         k.mesh(new THREE.CylinderGeometry(ISLAND_R + 0.05, ISLAND_R - 0.4, 0.9, 48), gr.grassEdge, 0, -1.2, 0);
         k.mesh(new THREE.CylinderGeometry(ISLAND_R - 0.4, ISLAND_R - 1.3, 1.6, 48), gr.dirt, 0, -2.4, 0);
 
-        const g = new THREE.ConeGeometry(ISLAND_R - 1.3, 11, 20, 4, true).toNonIndexed();
+        // The rock under the island grows with it, so a wider island does not look like a plate.
+        const depth = ISLAND_R * 0.6;
+        const g = new THREE.ConeGeometry(ISLAND_R - 1.3, depth, 20, 4, true).toNonIndexed();
         const p = g.getAttribute("position");
         const jitter = new Map<string, [number, number, number]>();
         for (let i = 0; i < p.count; i++) {
             const key = `${p.getX(i).toFixed(2)},${p.getY(i).toFixed(2)},${p.getZ(i).toFixed(2)}`;
             if (!jitter.has(key)) {
-                const atRim = p.getY(i) > 5.4;
+                const atRim = p.getY(i) > depth / 2 - 0.1;
                 jitter.set(key, atRim ? [0, 0, 0] : [range(this.rng, -1, 1), range(this.rng, -0.6, 0.6), range(this.rng, -1, 1)]);
             }
             const [dx, dy, dz] = jitter.get(key)!;
             p.setXYZ(i, p.getX(i) + dx, p.getY(i) + dy, p.getZ(i) + dz);
         }
         g.computeVertexNormals();
-        const rock = k.mesh(g, gr.rock, 0, -8.7, 0);
+        const rock = k.mesh(g, gr.rock, 0, -3.2 - depth / 2, 0);
         rock.rotation.x = Math.PI;
 
-        for (const [a, r, y, s] of [
-            [200, 23, -6, 1.4],
-            [120, 22, -9, 0.9],
-            [300, 24, -4, 1.1],
-            [20, 25, -11, 0.8],
+        // Floating rocks, just off the island's edge.
+        for (const [a, out, y, s] of [
+            [200, 5, -6, 1.4],
+            [120, 4, -9, 0.9],
+            [300, 6, -4, 1.1],
+            [20, 7, -11, 0.8],
         ] as [number, number, number, number][]) {
-            const [x, z] = polar(a, r);
+            const [x, z] = polar(a, ISLAND_R + out);
             k.mesh(new THREE.DodecahedronGeometry(s, 0), gr.rock, x, y, z);
             k.mesh(new THREE.CylinderGeometry(s * 0.9, s * 0.9, 0.3, 8), gr.grass, x, y + s * 0.75, z);
         }
@@ -386,7 +389,7 @@ export class Town {
     /** The Christmas tree, on the green between the plaza and the ring road, with a star and gifts. */
     private christmasTree() {
         const k = this.kit;
-        const [x, z] = polar(90, 5.45);
+        const [x, z] = polar(90, (PLAZA_R + RING_R) / 2);
         this.block(x, z, 1.1);
         const g = k.group(x, 0, z);
         k.cyl(0.14, 0.18, 0.5, 0x7a5a42, 0, 0.25, 0, g, 6);
@@ -449,7 +452,7 @@ export class Town {
     private volcano() {
         const k = this.kit;
         // Off to the right of the default view, far enough out that it never touches the island.
-        const [x, z] = polar(292, 25.5);
+        const [x, z] = polar(292, ISLAND_R + 7.5);
         const g = k.group(x, -7, z);
         g.scale.setScalar(0.85);
         const gr = this.ground;
@@ -696,7 +699,7 @@ export class Town {
             [0.3, 0.3],
         ])
             k.cyl(0.015, 0.015, 1.3, DARK_WOOD, sx, 2.05, sz, b, 4);
-        const far = polar(Math.atan2(z, x) * (180 / Math.PI) + 25, 30);
+        const far = polar(Math.atan2(z, x) * (180 / Math.PI) + 25, ISLAND_R + 12);
         const b2 = k.group(far[0], 5, far[1]);
         k.sph(0.8, 0x7ec4cf, 0, 1.6, 0, b2, 12).scale.set(1, 1.15, 1);
         k.box(0.45, 0.35, 0.45, WOOD, 0, 0.3, 0, b2);
@@ -898,7 +901,8 @@ export class Town {
     }
 
     private scatter() {
-        for (let i = 0; i < 700; i++) {
+        // Fewer tries than the island's area would allow: a sparser wood keeps the buildings easy to pick out.
+        for (let i = 0; i < 520; i++) {
             const [x, z] = polar(range(this.rng, 0, 360), Math.sqrt(range(this.rng, 0.05, 1)) * (ISLAND_R - 0.9));
             if (this.free(x, z, 0.85)) {
                 if (this.look.theme.flora === "tropical") {
@@ -915,7 +919,7 @@ export class Town {
         if (this.look.christmas) {
             let made = 0;
             for (let i = 0; i < 200 && made < 5; i++) {
-                const [x, z] = polar(range(this.rng, 0, 360), range(this.rng, 8, ISLAND_R - 1.2));
+                const [x, z] = polar(range(this.rng, 0, 360), range(this.rng, RING_R + 1.2, ISLAND_R - 1.2));
                 if (this.free(x, z, 0.6)) {
                     this.snowman(x, z);
                     this.block(x, z, 0.6);
@@ -925,7 +929,7 @@ export class Town {
             return;
         }
         const flowers = [0xffffff, 0xf2c14e, 0xf06aa8, 0xa98be0];
-        for (let i = 0; i < 220; i++) {
+        for (let i = 0; i < 360; i++) {
             const [x, z] = polar(range(this.rng, 0, 360), range(this.rng, PLAZA_R + 0.6, ISLAND_R - 0.5));
             if (this.free(x, z, 0.12)) this.kit.sph(0.09, flowers[i % 4]!, x, 0.1, z, undefined, 6).castShadow = false;
         }
@@ -933,16 +937,16 @@ export class Town {
 
     private clouds() {
         const mat = this.mats.get(0xffffff, { transparent: true, opacity: 0.92 });
-        for (const [a, r, y, s] of [
-            [200, 27, -5, 1.6],
-            [250, 28, -10, 1.8],
-            [300, 26, -12, 1.5],
-            [150, 29, -9, 1.4],
-            [270, 32, 6, 1.2],
-            [215, 33, 3, 1.1],
-            [60, 30, -14, 1.3],
+        for (const [a, out, y, s] of [
+            [200, 9, -5, 1.6],
+            [250, 10, -10, 1.8],
+            [300, 8, -12, 1.5],
+            [150, 11, -9, 1.4],
+            [270, 14, 6, 1.2],
+            [215, 15, 3, 1.1],
+            [60, 12, -14, 1.3],
         ] as [number, number, number, number][]) {
-            const [x, z] = polar(a, r);
+            const [x, z] = polar(a, ISLAND_R + out);
             const g = this.kit.group(x, y, z);
             g.scale.setScalar(s);
             for (let i = 0; i < 6; i++) {
