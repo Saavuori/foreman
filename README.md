@@ -129,7 +129,7 @@ through the agent's guardrails, so a rule `jira_transition → ask` keeps a pers
 ## Tools: Power Platform, Jira, Confluence, GitHub, Teams and more
 
 Everything Foreman and its agents reach is under **Tools**: Power Platform, Jira, Confluence,
-GitHub, Teams and other tools. The overview shows, for each one, whether it is set up, its main
+GitHub, Teams, MCP servers and other tools. The overview shows, for each one, whether it is set up, its main
 settings, the tools it gives agents (what each does, and whether it reads, changes or destroys)
 and which agents use it; open one to configure it. The same list is `tools.catalog` over MCP.
 Set each tool up once, then switch it on for the agents that need it in the studio's Tools
@@ -137,8 +137,12 @@ section. A change to a connection reaches every agent that uses it from its next
 
 - **Presets** for Jira (Foreman's own tools), Confluence Data Center and Cloud (the
   `mcp-atlassian` MCP server), GitHub (GitHub's MCP server, or the `gh` command line with its own
-  token), the Azure CLI, the Power Platform CLI (`pac`), the Azure MCP
-  server, Power Automate flows, and any other command-line tool or MCP server. Tokens typed into a preset go straight
+  token), Microsoft Learn and Microsoft release communications (Microsoft's hosted MCP servers for
+  documentation, the Microsoft 365 roadmap and Azure updates; public, read only, no sign-in), the Azure CLI, the Power Platform CLI (`pac`), the Azure MCP
+  server, Power Automate flows, and any other command-line tool or MCP server. A custom MCP server
+  can be hosted (an address, with a key in `Authorization` or a header of its own, such as
+  `X-Api-Key`) or started by Foreman (a program, with the key in an environment variable), and you
+  name the tools that only read, which then run without asking. Tokens typed into a preset go straight
   into the encrypted vault. For administering a Power Platform tenant, prefer the dedicated tools
   below: they have per-agent identities and protected environments, which `pac` cannot give.
 - **Rules per connection.** For a command line, word patterns: the Azure CLI preset allows
@@ -154,9 +158,11 @@ section. A change to a connection reaches every agent that uses it from its next
   in and whether calling it changes or deletes something, and the guardrails decide from that. The
   flow's address is kept in the vault; the agent never sees it.
 - **Test** runs a harmless command (`az account show`, `pac org who`, `gh api user`) or starts the
-  MCP server and lists its tools; Tools then shows those tool names without starting it again.
+  MCP server and lists its tools; an MCP server is also started once when it is added. Tools then
+  shows each tool with the server's own description and whether the connection's rules let it run
+  without asking, without starting the server again.
 
-Honest limits: MCP server connections (Confluence, GitHub, Azure MCP) load only on the Copilot runtime
+Honest limits: MCP server connections (Confluence, GitHub, Microsoft Learn, Azure MCP) load only on the Copilot runtime
 (with a Copilot account or the agent's own model key), not in the simulator, like any agent MCP server. `pac` keeps one sign-in per user on the server, so
 every Power Platform connection uses the profile selected there. Commands run in a temporary
 folder, not in a repository or the agent's workspace, so tools that act on local files (such as

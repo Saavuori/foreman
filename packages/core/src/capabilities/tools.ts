@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { cliToolName, flowToolName, type Connection } from "../connections.ts";
+import { cliToolName, flowDecision, flowToolName, type Connection } from "../connections.ts";
+import { globToRegExp } from "../policy.ts";
 import { defineCapability, type Ctx } from "../registry.ts";
 import { FOREMAN_TOOLS, type ForemanTool } from "../tools.ts";
 
@@ -14,6 +15,14 @@ interface CatalogTool {
     effect: Effect;
     /** "Foreman" for Foreman's own tools, otherwise the connection the tool comes from. */
     source: string;
+    /** What the connection's own rules say about this tool; null when none matches and the agent's guardrails decide. */
+    rule: "allow" | "ask" | "deny" | null;
+}
+
+/** The connection's verdict on one MCP tool: deny wins, then ask, then allow, as in a run. */
+function mcpRule(c: Connection, tool: string): CatalogTool["rule"] {
+    for (const action of ["deny", "ask", "allow"] as const) if (c.rules[action].some((p) => globToRegExp(p).test(tool))) return action;
+    return null;
 }
 
 interface Integration {
@@ -33,28 +42,30 @@ interface Integration {
 }
 
 const EFFECT: Record<ForemanTool["kind"], Effect> = { read: "read", "custom-tool": "change", destructive: "destructive", internal: null };
-const foremanTools = (group: ForemanTool["group"]): CatalogTool[] => FOREMAN_TOOLS.filter((t) => t.group === group).map((t) => ({ name: t.name, title: t.title, description: t.description, effect: EFFECT[t.kind], source: "Foreman" }));
+const foremanTools = (group: ForemanTool["group"]): CatalogTool[] => FOREMAN_TOOLS.filter((t) => t.group === group).map((t) => ({ name: t.name, title: t.title, description: t.description, effect: EFFECT[t.kind], source: "Foreman", rule: null }));
 
 const GROUPS: { id: string; presets: string[] }[] = [
     { id: "jira", presets: ["jira"] },
     { id: "confluence", presets: ["confluence-dc", "confluence-cloud"] },
     { id: "github", presets: ["github-mcp", "github-cli"] },
     { id: "teams", presets: ["teams-post", "teams-ask"] },
+    { id: "mcp", presets: ["microsoft-learn", "microsoft-release-communications", "azure-mcp", "custom-mcp"] },
 ];
 
 function groupOf(c: Connection): string {
-    return GROUPS.find((g) => c.preset && g.presets.includes(c.preset))?.id ?? (c.kind === "jira" ? "jira" : "other");
+    return GROUPS.find((g) => c.preset && g.presets.includes(c.preset))?.id ?? (c.kind === "jira" ? "jira" : c.kind === "mcp" ? "mcp" : "other");
 }
 
 /** The tools a connection gives an agent, as far as they are known without starting anything. */
 function connectionTools(ctx: Ctx, c: Connection): CatalogTool[] {
-    if (c.kind === "cli" && c.cli) return [{ name: cliToolName(c.key), title: `Run ${c.cli.command}`, description: `Runs a ${c.cli.command} command, checked against the connection's rules first.`, effect: "change", source: c.name }];
+    if (c.kind === "cli" && c.cli) return [{ name: cliToolName(c.key), title: `Run ${c.cli.command}`, description: `Runs a ${c.cli.command} command, checked against the connection's rules first.`, effect: "change", source: c.name, rule: null }];
     if (c.kind === "flow" && c.flow) {
         const f = c.flow;
         const title = f.mode === "post" ? "Post to Teams" : f.mode === "ask" ? "Ask a person in Teams" : `Call the flow “${c.name}”`;
-        return [{ name: flowToolName(c.key), title, description: c.description, effect: f.mode === "action" ? f.effect : "change", source: c.name }];
+        return [{ name: flowToolName(c.key), title, description: c.description, effect: f.mode === "action" ? f.effect : "change", source: c.name, rule: flowDecision(c, flowToolName(c.key))?.action ?? null }];
     }
-    if (c.kind === "mcp") return (ctx.connections.knownTools(c.id)?.tools ?? []).map((t) => ({ name: t, title: t, description: "", effect: null, source: c.name }));
+    // The effect is the server's own hint, shown for people; the guardrails go by the connection's rules.
+    if (c.kind === "mcp") return (ctx.connections.knownTools(c.id)?.tools ?? []).map((t) => ({ name: t.name, title: t.name, description: t.description ?? "", effect: t.readOnly ? "read" : t.destructive ? "destructive" : null, source: c.name, rule: mcpRule(c, t.name) }));
     return [];
 }
 
@@ -197,7 +208,8 @@ export function catalog(ctx: Ctx): Integration[] {
         viaConnections(ctx, "confluence", "Confluence", "Search and read Confluence pages through the mcp-atlassian MCP server, for Data Center or Cloud.", get("confluence"), ["confluence-dc", "confluence-cloud"], "Not connected"),
         viaConnections(ctx, "github", "GitHub", "Repositories, issues and pull requests, through GitHub's MCP server or the gh command line, each signed in with its own token and checked against its rules.", get("github"), ["github-mcp", "github-cli"], "Not connected"),
         teams(ctx, get("teams")),
-        viaConnections(ctx, "other", "Other tools", "Azure and Power Platform command lines, the Azure MCP server, other Power Automate flows, and any command-line tool or MCP server.", get("other"), ["azure-cli", "power-platform-cli", "azure-mcp", "power-automate", "custom-cli", "custom-mcp"], "Nothing else connected"),
+        viaConnections(ctx, "mcp", "MCP servers", "Any MCP server, hosted (an address) or started by Foreman (a program): Microsoft Learn, Microsoft's release communications, the Azure MCP server, or your own.", get("mcp"), ["microsoft-learn", "microsoft-release-communications", "azure-mcp", "custom-mcp"], "None connected"),
+        viaConnections(ctx, "other", "Other tools", "The Azure and Power Platform command lines, Power Automate flows agents call, and any other command-line tool.", get("other"), ["azure-cli", "power-platform-cli", "power-automate", "custom-cli"], "Nothing else connected"),
     ];
 }
 
@@ -206,9 +218,9 @@ export const toolsCapabilities = [
         name: "tools.catalog",
         title: "Tools and integrations",
         description:
-            "Everything Foreman and its agents reach, one entry per integration: Power Platform, Jira, Confluence, GitHub, Teams and other tools. Each says whether it is set up (state: ready, practice, attention or not_set_up, with stateText), its main settings (never a secret), the tools it gives agents (name as the agent sees it, what calling it does: read, change or destructive, and where it comes from), the connections it is made of, and which agents use it. An MCP server's tools are listed once connections.test has started it. Use it to see what is available before giving an agent tools; change settings with powerplatform.configure, jira.configure, flows.configure, channels.* and connections.*.",
+            "Everything Foreman and its agents reach, one entry per integration: Power Platform, Jira, Confluence, GitHub, Teams, MCP servers (Microsoft Learn, release communications, Azure, your own) and other tools. Each says whether it is set up (state: ready, practice, attention or not_set_up, with stateText), its main settings (never a secret), the tools it gives agents (name as the agent sees it, what calling it does: read, change or destructive, and where it comes from), the connections it is made of, and which agents use it. An MCP server's tools are listed once connections.test has started it, with the server's own description and read-only or destructive hint (shown for people; the guardrails go by the connection's rules). Use it to see what is available before giving an agent tools; change settings with powerplatform.configure, jira.configure, flows.configure, channels.* and connections.*.",
         readOnly: true,
-        input: z.object({ id: z.string().optional().describe("Only this integration: powerplatform, jira, confluence, github, teams or other") }),
+        input: z.object({ id: z.string().optional().describe("Only this integration: powerplatform, jira, confluence, github, teams, mcp or other") }),
         handler: (ctx, { id }) => (id ? catalog(ctx).filter((i) => i.id === id) : catalog(ctx)),
     }),
 ];

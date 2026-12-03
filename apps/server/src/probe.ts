@@ -14,7 +14,7 @@ export const probeMcp: McpProbe = async (server, signal) => {
     try {
         await Promise.race([client.connect(transport), aborted]);
         const { tools } = await Promise.race([client.listTools(), aborted]);
-        return tools.map((t) => t.name);
+        return tools.map((t) => ({ name: t.name, description: t.description, readOnly: t.annotations?.readOnlyHint, destructive: t.annotations?.destructiveHint }));
     } finally {
         await client.close().catch(() => {});
     }

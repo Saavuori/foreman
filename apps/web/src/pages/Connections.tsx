@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { rpc, useRpc } from "../api.ts";
-import { CopyButton, ErrorBanner, Field, useAction } from "../ui.tsx";
+import { CopyButton, ErrorBanner, Field, useAction, useToast } from "../ui.tsx";
 
 const KIND_LABEL: Record<string, string> = { mcp: "MCP server", cli: "Command line", jira: "Jira", flow: "Power Automate flow" };
 const RULE_HINT: Record<string, string> = {
@@ -83,6 +83,7 @@ function PresetForm({ preset, onDone }: { preset: any; onDone: () => void }) {
     const [values, setValues] = useState<Record<string, string | boolean>>(() => Object.fromEntries(preset.fields.filter((f: any) => f.default !== undefined).map((f: any) => [f.key, f.default])));
     const [practice, setPractice] = useState<string | null>(null);
     const { busy, run } = useAction();
+    const toast = useToast();
     const usePractice = async (f: any) => {
         const out = await run(() => rpc<any>("mockflows.create", { name, kind: f.practice, channel: f.practice === "teams" ? `${name} (flow)` : undefined }));
         if (out) {
@@ -107,7 +108,14 @@ function PresetForm({ preset, onDone }: { preset: any; onDone: () => void }) {
             }
             return rpc("connections.create", { name, preset: preset.id, values: sent });
         }, "Connection added");
-        if (created) onDone();
+        if (!created) return;
+        onDone();
+        // An MCP server's tools are only known once it has started, so list them straight away.
+        if (preset.kind === "mcp") {
+            toast(`Starting “${name}” to list its tools…`);
+            const test = await rpc<any>("connections.test", { connectionId: (created as any).id }).catch((e) => ({ ok: false, detail: e instanceof Error ? e.message : String(e) }));
+            toast(test.ok ? `“${name}”: ${test.detail}` : `“${name}” did not start: ${test.detail}`, !test.ok);
+        }
     };
     return (
         <form className="stack" onSubmit={save}>

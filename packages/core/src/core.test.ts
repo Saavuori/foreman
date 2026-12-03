@@ -388,13 +388,13 @@ describe("connections", () => {
 
 describe("tools catalog", () => {
     it("groups every integration with its settings, tools and agents", async () => {
-        const f = createForeman({ dataDir: "", baseUrl: "http://localhost:0", memory: true, simulatedStepDelayMs: 0, probeMcp: async () => ["get_me", "list_issues"] });
+        const f = createForeman({ dataDir: "", baseUrl: "http://localhost:0", memory: true, simulatedStepDelayMs: 0, probeMcp: async () => [{ name: "get_me", description: "Who the token belongs to", readOnly: true }, { name: "list_issues" }] });
         f.start();
         const call = <T = any>(name: string, input?: unknown) => f.registry.invoke(name, input, user) as Promise<T>;
         const byId = async () => Object.fromEntries((await call<any[]>("tools.catalog")).map((i) => [i.id, i]));
 
         let all = await byId();
-        expect(Object.keys(all)).toEqual(["powerplatform", "jira", "confluence", "github", "teams", "other"]);
+        expect(Object.keys(all)).toEqual(["powerplatform", "jira", "confluence", "github", "teams", "mcp", "other"]);
         expect(all.powerplatform).toMatchObject({ state: "practice", agents: [] });
         expect(all.powerplatform.tools.find((t: any) => t.name === "pp_env_delete")).toMatchObject({ effect: "destructive", source: "Foreman" });
         expect(all.jira.tools.map((t: any) => [t.name, t.effect])).toEqual(expect.arrayContaining([["jira_search", "read"], ["jira_transition", "change"]]));
@@ -414,7 +414,8 @@ describe("tools catalog", () => {
         expect(all.github.toolsNote).toMatch(/Press Test on “GitHub”/);
         expect(await call("connections.test", { connectionId: mcp.id })).toMatchObject({ ok: true, tools: ["get_me", "list_issues"] });
         all = await byId();
-        expect(all.github.tools.map((t: any) => t.name)).toEqual(["get_me", "list_issues", "run_gh"]);
+        expect(all.github.tools.map((t: any) => [t.name, t.effect])).toEqual([["get_me", "read"], ["list_issues", null], ["run_gh", "change"]]);
+        expect(all.github.tools[0].description).toBe("Who the token belongs to");
         expect(all.github.toolsNote).toBeNull();
         expect(all.other.connections).toEqual([]);
 
@@ -434,6 +435,42 @@ describe("tools catalog", () => {
 
         await call("connections.delete", { connectionId: mcp.id });
         expect(f.connections.knownTools(mcp.id)).toBeNull();
+        await f.stop();
+    });
+
+    it("connects hosted and custom MCP servers, with their read-only tools allowed", async () => {
+        const { f, call } = boot();
+        const learn = await call("connections.create", { name: "Microsoft Learn", preset: "microsoft-learn", values: { maxTokenBudget: "2000" } });
+        expect(learn.mcp).toEqual({ type: "http", url: "https://learn.microsoft.com/api/mcp?maxTokenBudget=2000", headers: {} });
+        await expect(call("connections.create", { name: "Learn", preset: "microsoft-learn", values: { maxTokenBudget: "lots" } })).rejects.toThrow(/whole number/);
+        const mrc = await call("connections.create", { name: "Release notes", preset: "microsoft-release-communications" });
+        expect(mrc.mcp).toMatchObject({ type: "http", url: "https://www.microsoft.com/releasecommunications/mcp" });
+
+        // A custom server: the key goes in the header or variable named, and "only read" tools are allowed.
+        await call("secrets.set", { name: "vendor-key", secretValue: "k-123456789" });
+        const vendor = await call("connections.create", { name: "Vendor", preset: "custom-mcp", values: { url: "https://mcp.vendor.example/mcp", token: "vendor-key", tokenIn: "X-Api-Key", readTools: "search_*, get_item" } });
+        expect(vendor.mcp.headers).toEqual({ "X-Api-Key": "{{secret:vendor-key}}" });
+        expect(vendor.rules.allow).toEqual(["search_*", "get_item"]);
+        const bearer = await call("connections.create", { name: "Bearer", preset: "custom-mcp", values: { url: "https://mcp.vendor.example/mcp", token: "vendor-key" } });
+        expect(bearer.mcp.headers).toEqual({ Authorization: "Bearer {{secret:vendor-key}}" });
+        const local = await call("connections.create", { name: "Local", preset: "custom-mcp", values: { command: "npx", args: "-y @vendor/mcp", token: "vendor-key", tokenIn: "VENDOR_KEY" } });
+        expect(local.mcp).toMatchObject({ type: "stdio", command: "npx", args: ["-y", "@vendor/mcp"], env: { VENDOR_KEY: "{{secret:vendor-key}}" } });
+        await expect(call("connections.create", { name: "X", preset: "custom-mcp", values: {} })).rejects.toThrow(/address, or the program/);
+        await expect(call("connections.create", { name: "X", preset: "custom-mcp", values: { command: "npx", token: "vendor-key" } })).rejects.toThrow(/environment variable/);
+        await expect(call("connections.create", { name: "X", preset: "custom-mcp", values: { url: "ftp://x" } })).rejects.toThrow(/https:\/\//);
+
+        const { agent } = await call("agents.create", { name: "Researcher", spec: { ...sim, connections: [learn.id, vendor.id] } });
+        const applied = f.connections.apply(f.store.getRevision(agent.activeRevisionId)!.spec);
+        expect(applied.spec.policy.rules).toEqual(expect.arrayContaining([expect.objectContaining({ match: "mcp:microsoft-learn-*", action: "allow" }), expect.objectContaining({ match: "mcp:vendor-search_*", action: "allow" })]));
+
+        // Tools as a test listed them, with what the connection's rules say about each.
+        f.connections.rememberTools(learn.id, [{ name: "microsoft_docs_search", description: "Search Microsoft Learn" }]);
+        f.connections.rememberTools(vendor.id, [{ name: "search_items" }, { name: "delete_item", destructive: true }]);
+        const mcpGroup = (await call<any[]>("tools.catalog", { id: "mcp" }))[0];
+        expect(mcpGroup.tools.map((t: any) => [t.name, t.effect, t.rule])).toEqual([["microsoft_docs_search", null, "allow"], ["search_items", null, "allow"], ["delete_item", "destructive", null]]);
+        expect(mcpGroup.connections.map((c: any) => c.name)).toEqual(["Microsoft Learn", "Release notes", "Vendor", "Bearer", "Local"]);
+        expect(mcpGroup.agents).toEqual([{ id: agent.id, name: "Researcher" }]);
+        expect(JSON.stringify(mcpGroup)).not.toContain("k-123456789");
         await f.stop();
     });
 });
