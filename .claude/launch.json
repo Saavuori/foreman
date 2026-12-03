@@ -2,6 +2,7 @@
   "version": "0.0.1",
   "configurations": [
     { "name": "foreman", "runtimeExecutable": "npm", "runtimeArgs": ["start"], "port": 4517 },
-    { "name": "foreman-demo", "runtimeExecutable": "npm", "runtimeArgs": ["run", "demo"], "port": 4517 }
+    { "name": "foreman-demo", "runtimeExecutable": "npm", "runtimeArgs": ["run", "demo"], "port": 4517 },
+    { "name": "foreman-demo-alt", "runtimeExecutable": "npm", "runtimeArgs": ["run", "demo"], "port": 4518, "env": { "FOREMAN_PORT": "4518" } }
   ]
 }

@@ -80,7 +80,8 @@ export interface DirectorOptions {
     packAfter: number;
 }
 
-const DEFAULTS: DirectorOptions = { walkSpeed: 2.6, minWork: 1.1, maxPerAgent: 4, batchWindow: 1.4, maxCatchUp: 4, packAfter: 45 };
+// Walking speed was raised with the town's size so an errand takes about as long on screen as before.
+const DEFAULTS: DirectorOptions = { walkSpeed: 3.4, minWork: 1.1, maxPerAgent: 4, batchWindow: 1.4, maxCatchUp: 4, packAfter: 45 };
 
 const LANE = 0.24;
 

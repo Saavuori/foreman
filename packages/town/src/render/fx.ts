@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { Fx } from "../director/director.ts";
+import { ISLAND_R } from "../world/layout.ts";
 
 /** Pooled particles: puffs (dust, smoke, steam) and confetti, each a single InstancedMesh. */
 
@@ -23,8 +24,8 @@ interface Particle {
 
 const PUFF_CAP = 700;
 const PLANE_CAP = 40;
-const SNOW_COUNT = 700;
-const SNOW_R = 27;
+const SNOW_COUNT = 1100;
+const SNOW_R = ISLAND_R + 9;
 const SNOW_TOP = 24;
 const CONFETTI_CAP = 900;
 const CONFETTI_COLORS = [0xe2533f, 0x5aa9e6, 0xf2c14e, 0x4fb07a, 0x8c6bc4, 0xf06aa8];
