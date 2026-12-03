@@ -386,6 +386,58 @@ describe("connections", () => {
     });
 });
 
+describe("tools catalog", () => {
+    it("groups every integration with its settings, tools and agents", async () => {
+        const f = createForeman({ dataDir: "", baseUrl: "http://localhost:0", memory: true, simulatedStepDelayMs: 0, probeMcp: async () => ["get_me", "list_issues"] });
+        f.start();
+        const call = <T = any>(name: string, input?: unknown) => f.registry.invoke(name, input, user) as Promise<T>;
+        const byId = async () => Object.fromEntries((await call<any[]>("tools.catalog")).map((i) => [i.id, i]));
+
+        let all = await byId();
+        expect(Object.keys(all)).toEqual(["powerplatform", "jira", "confluence", "github", "teams", "other"]);
+        expect(all.powerplatform).toMatchObject({ state: "practice", agents: [] });
+        expect(all.powerplatform.tools.find((t: any) => t.name === "pp_env_delete")).toMatchObject({ effect: "destructive", source: "Foreman" });
+        expect(all.jira.tools.map((t: any) => [t.name, t.effect])).toEqual(expect.arrayContaining([["jira_search", "read"], ["jira_transition", "change"]]));
+        expect(all.github).toMatchObject({ state: "not_set_up", tools: [], presets: ["github-mcp", "github-cli"] });
+
+        // GitHub's MCP server: its tools are known only after a test has started it.
+        await call("secrets.set", { name: "gh-token", secretValue: "github_pat_1234567890" });
+        // The runtime's own unguarded GitHub server is switched off by this name; a connection never takes it.
+        expect((await call("connections.create", { name: "GitHub (MCP server)", preset: "github-mcp", values: { token: "gh-token" } })).key).toBe("github-mcp-server-2");
+        await call("connections.delete", { connectionId: "github-mcp-server-2" });
+        const mcp = await call("connections.create", { name: "GitHub", preset: "github-mcp", values: { token: "gh-token", toolsets: "issues" } });
+        expect(mcp.mcp).toMatchObject({ type: "http", url: "https://api.githubcopilot.com/mcp/", headers: { Authorization: "Bearer {{secret:gh-token}}", "X-MCP-Toolsets": "issues", "X-MCP-Readonly": "true" } });
+        const cli = await call("connections.create", { name: "gh", preset: "github-cli", values: { token: "gh-token" } });
+        expect(cli.cli).toMatchObject({ command: "gh", env: { GH_TOKEN: "{{secret:gh-token}}" } });
+        all = await byId();
+        expect(all.github).toMatchObject({ state: "ready", tools: [{ name: "run_gh", effect: "change", source: "gh" }] });
+        expect(all.github.toolsNote).toMatch(/Press Test on “GitHub”/);
+        expect(await call("connections.test", { connectionId: mcp.id })).toMatchObject({ ok: true, tools: ["get_me", "list_issues"] });
+        all = await byId();
+        expect(all.github.tools.map((t: any) => t.name)).toEqual(["get_me", "list_issues", "run_gh"]);
+        expect(all.github.toolsNote).toBeNull();
+        expect(all.other.connections).toEqual([]);
+
+        // Agents are listed under what they use; nothing secret is ever in the catalog.
+        const { agent } = await call("agents.create", { name: "Triage", spec: { ...sim, tools: ["pp_env_list"], connections: [cli.id] } });
+        all = await byId();
+        expect(all.powerplatform.agents).toEqual([{ id: agent.id, name: "Triage" }]);
+        expect(all.github.agents).toEqual([{ id: agent.id, name: "Triage" }]);
+        expect(JSON.stringify(all)).not.toContain("github_pat_1234567890");
+
+        // A Teams flow channel that lost its address needs attention.
+        await call("channels.create", { name: "Approvals", kind: "teams_flow", webhookUrl: "https://example.test/flow?sig=abc" });
+        expect((await byId()).teams).toMatchObject({ state: "ready" });
+        f.store.db.prepare("UPDATE channels SET webhook_url = '' WHERE name = 'Approvals'").run();
+        expect((await byId()).teams).toMatchObject({ state: "attention", stateText: expect.stringContaining("needs a flow address") });
+        expect((await call<any[]>("tools.catalog", { id: "teams" })).map((i) => i.id)).toEqual(["teams"]);
+
+        await call("connections.delete", { connectionId: mcp.id });
+        expect(f.connections.knownTools(mcp.id)).toBeNull();
+        await f.stop();
+    });
+});
+
 describe("power platform", () => {
     const base = { rules: [], approvalTimeoutSeconds: 60 };
     const sub = (targets: string[]) => ({ kind: "destructive", toolName: "pp_env_reset", targets });

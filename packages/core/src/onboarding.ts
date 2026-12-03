@@ -364,8 +364,8 @@ export function setupStatus(s: Pick<Services, "store" | "notify" | "work" | "con
             // Pickup switched on by the sample data is not a choice the person made.
             done: jira.enabled && !record?.enabledIntake,
             optional: false,
-            path: "/work/setup",
-            action: "Routing & intake",
+            path: "/tools/jira",
+            action: "Jira settings",
         },
         {
             id: "routing",
@@ -381,11 +381,11 @@ export function setupStatus(s: Pick<Services, "store" | "notify" | "work" | "con
             title: "Give agents their tools",
             text: tooled
                 ? `“${tooled.name}” is switched on for an agent.`
-                : "Set up Jira, Confluence, the Azure CLI, the Power Platform CLI or any MCP server once, with what agents may do with it, then switch it on for the agents that need it.",
+                : "Set up Jira, Confluence, GitHub, the Azure CLI or any MCP server once, with what agents may do with it, then switch it on for the agents that need it.",
             done: !!tooled,
             optional: true,
-            path: "/connections",
-            action: "Connections",
+            path: "/tools",
+            action: "Tools",
         },
         {
             id: "notify",

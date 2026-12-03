@@ -129,6 +129,12 @@ const PAC_RULES: ConnectionRules = {
     deny: ["pac * delete", "pac * * delete", "pac admin reset", "pac auth create", "pac auth clear", "pac auth delete"],
 };
 
+const GH_RULES: ConnectionRules = {
+    allow: ["gh * list", "gh * view", "gh * status", "gh * diff", "gh * checks", "gh search"],
+    ask: [],
+    deny: ["gh * delete", "gh * * delete", "gh auth", "gh secret", "gh ssh-key", "gh gpg-key", "gh extension", "gh alias", "gh config"],
+};
+
 /** "title, plan, due?" → required strings title and plan, optional due. A `:number` or `:boolean` suffix sets the type. */
 export function parseFlowInputs(text: string): FlowField[] {
     return text
@@ -143,14 +149,14 @@ export function parseFlowInputs(text: string): FlowField[] {
 }
 
 const FLOW_ADDRESS: PresetField = { key: "url", label: "Flow address", hint: "The HTTP URL of the flow's “When an HTTP request is received” trigger. It works like a password.", type: "secret", required: true };
-const FLOW_ENTRA: PresetField = { key: "entra", label: "The trigger lets in only Foreman's Entra app", hint: "“Who can trigger the flow” is set to specific users. Foreman signs in with the app set under Notifications → Power Automate.", type: "boolean", default: false };
+const FLOW_ENTRA: PresetField = { key: "entra", label: "The trigger lets in only Foreman's Entra app", hint: "“Who can trigger the flow” is set to specific users. Foreman signs in with the app set under Tools → Teams.", type: "boolean", default: false };
 
 export const CONNECTION_PRESETS: ConnectionPreset[] = [
     {
         id: "jira",
         name: "Jira",
         kind: "jira",
-        description: "Foreman's own Jira tools: read tickets, and optionally comment, create subtasks and move tickets. Uses the Jira site set under Work → Routing & intake.",
+        description: "Foreman's own Jira tools: read tickets, and optionally comment, create subtasks and move tickets. Uses the Jira site set under Tools → Jira.",
         needs: "Nothing extra. Works with the practice Jira and with your own Jira.",
         fields: [{ key: "writes", label: "Let agents change tickets", hint: "Comment, create subtasks and change status. Each change waits for a person's approval unless you allow it below.", type: "boolean", default: true }],
         build: (v) => ({
@@ -165,7 +171,7 @@ export const CONNECTION_PRESETS: ConnectionPreset[] = [
         name: "Confluence (Data Center)",
         kind: "mcp",
         description: "Search and read Confluence pages through the mcp-atlassian MCP server, signed in with a personal access token.",
-        needs: "uv on the server (it runs `uvx mcp-atlassian`), and the Copilot runtime with a Copilot account: MCP servers do not load otherwise.",
+        needs: "uv on the server (it runs `uvx mcp-atlassian`), and the Copilot runtime (a Copilot account or the agent's own model key): MCP servers do not load in the simulator.",
         fields: [
             { key: "url", label: "Confluence address", type: "text", required: true, placeholder: "https://confluence.example.com" },
             { key: "token", label: "Personal access token", hint: "Confluence → your profile → Personal Access Tokens.", type: "secret", required: true },
@@ -184,7 +190,7 @@ export const CONNECTION_PRESETS: ConnectionPreset[] = [
         name: "Confluence (Cloud)",
         kind: "mcp",
         description: "Search and read Confluence Cloud pages through the mcp-atlassian MCP server, signed in with your email and an API token.",
-        needs: "uv on the server (it runs `uvx mcp-atlassian`), and the Copilot runtime with a Copilot account: MCP servers do not load otherwise.",
+        needs: "uv on the server (it runs `uvx mcp-atlassian`), and the Copilot runtime (a Copilot account or the agent's own model key): MCP servers do not load in the simulator.",
         fields: [
             { key: "url", label: "Confluence address", type: "text", required: true, placeholder: "https://your-team.atlassian.net/wiki" },
             { key: "email", label: "Atlassian account email", type: "text", required: true },
@@ -197,6 +203,38 @@ export const CONNECTION_PRESETS: ConnectionPreset[] = [
             mcp: { type: "stdio", command: "uvx", args: ["mcp-atlassian"], env: optionalEnv([["CONFLUENCE_URL", str(v.url)], ["CONFLUENCE_USERNAME", str(v.email)], ["CONFLUENCE_API_TOKEN", secretRef(str(v.token))], ["CONFLUENCE_SPACES_FILTER", str(v.spaces)], ["READ_ONLY_MODE", v.readOnly ? "true" : "false"]]) },
             rules: { allow: [], ask: [], deny: [] },
             setupNote: "Install uv once on the server: winget install astral-sh.uv",
+        }),
+    },
+    {
+        id: "github-mcp",
+        name: "GitHub (MCP server)",
+        kind: "mcp",
+        description: "GitHub's own MCP server: repositories, issues, pull requests and code as tools, signed in with a fine-grained personal access token. Read only unless you switch it off; each tool can still be narrowed with the rules.",
+        needs: "The Copilot runtime (a Copilot account or the agent's own model key): MCP servers do not load in the simulator. Not for GitHub Enterprise Server.",
+        fields: [
+            { key: "token", label: "Personal access token", hint: "GitHub → Settings → Developer settings → Fine-grained tokens. Give it only the repositories and permissions the agents need.", type: "secret", required: true },
+            { key: "toolsets", label: "Toolsets", hint: "Comma-separated, e.g. repos,issues,pull_requests,actions. Empty means GitHub's default set (repos, issues, pull requests).", type: "text", placeholder: "repos,issues,pull_requests" },
+            { key: "readOnly", label: "Read only", hint: "Only tools that do not change anything on GitHub.", type: "boolean", default: true },
+        ],
+        build: (v) => ({
+            description: `GitHub MCP server${str(v.toolsets) ? `, toolsets ${str(v.toolsets)}` : ""}${v.readOnly ? ", read only" : ""}`,
+            mcp: { type: "http", url: "https://api.githubcopilot.com/mcp/", headers: optionalEnv([["Authorization", `Bearer ${secretRef(str(v.token))}`], ["X-MCP-Toolsets", str(v.toolsets)], ["X-MCP-Readonly", v.readOnly ? "true" : ""]]) },
+            rules: { allow: [], ask: [], deny: [] },
+            setupNote: "",
+        }),
+    },
+    {
+        id: "github-cli",
+        name: "GitHub CLI (gh)",
+        kind: "cli",
+        description: "Runs `gh` commands for the agent, signed in with a token from Secrets. Listing and viewing are allowed, deleting and changing sign-in are refused, anything else waits for approval. Works on every runtime, unlike an MCP server.",
+        needs: "The GitHub CLI on the server.",
+        fields: [{ key: "token", label: "Personal access token", hint: "A fine-grained token with only the repositories and permissions the agents need.", type: "secret", required: true }],
+        build: (v) => ({
+            description: "GitHub CLI signed in with its own token",
+            cli: { command: "gh", env: { GH_TOKEN: secretRef(str(v.token)), GH_PROMPT_DISABLED: "1" }, testArgs: ["api", "user", "--jq", ".login"], timeoutSeconds: 300 },
+            rules: GH_RULES,
+            setupNote: "",
         }),
     },
     {
@@ -219,7 +257,7 @@ export const CONNECTION_PRESETS: ConnectionPreset[] = [
         id: "power-platform-cli",
         name: "Power Platform CLI (pac)",
         kind: "cli",
-        description: "Runs `pac` commands for the agent. Listing is allowed, deleting and changing sign-in are refused, anything else waits for approval. For administering environments, users and roles, the tools under Power Platform are better: separate reader and operator sign-ins and protected environments.",
+        description: "Runs `pac` commands for the agent. Listing is allowed, deleting and changing sign-in are refused, anything else waits for approval. For administering environments, users and roles, the tools under Tools → Power Platform are better: separate reader and operator sign-ins and protected environments.",
         needs: "The Power Platform CLI on the server, signed in with `pac auth create`.",
         fields: [],
         build: () => ({
@@ -234,7 +272,7 @@ export const CONNECTION_PRESETS: ConnectionPreset[] = [
         name: "Azure MCP server",
         kind: "mcp",
         description: "Microsoft's Azure MCP server: Azure resources as tools. An alternative to the Azure CLI that can sign in with its own app registration.",
-        needs: "Node.js on the server (it runs `npx @azure/mcp`), and the Copilot runtime with a Copilot account: MCP servers do not load otherwise.",
+        needs: "Node.js on the server (it runs `npx @azure/mcp`), and the Copilot runtime (a Copilot account or the agent's own model key): MCP servers do not load in the simulator.",
         fields: [
             { key: "readOnly", label: "Read only", hint: "Only tools that do not change anything.", type: "boolean", default: true },
             { key: "tenantId", label: "Tenant id", hint: "With client id and secret: sign in as this app registration. Leave all three empty to use the server's `az login`.", type: "text" },
@@ -319,7 +357,7 @@ export const CONNECTION_PRESETS: ConnectionPreset[] = [
         name: "Other MCP server",
         kind: "mcp",
         description: "Any MCP server: a program the server starts (stdio) or an address (http).",
-        needs: "The Copilot runtime with a Copilot account: MCP servers do not load otherwise.",
+        needs: "The Copilot runtime (a Copilot account or the agent's own model key): MCP servers do not load in the simulator.",
         fields: [
             { key: "command", label: "Program (stdio)", hint: "For a server Foreman starts, e.g. npx. Leave empty for an address.", type: "text", placeholder: "npx" },
             { key: "args", label: "Arguments", type: "text", placeholder: "-y @some/mcp-server" },
@@ -416,6 +454,11 @@ CREATE TABLE IF NOT EXISTS connections (
     data TEXT NOT NULL,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS connection_tools (
+    connection_id TEXT PRIMARY KEY,
+    tools TEXT NOT NULL,
+    checked_at TEXT NOT NULL
 );`;
 
 /** A command-line tool as one agent sees it during a run. */
@@ -440,6 +483,13 @@ export interface AppliedConnections {
 
 /** Start an MCP server (secrets already filled in) and list its tool names. */
 export type McpProbe = (server: McpServerSpec, signal: AbortSignal) => Promise<string[]>;
+
+/**
+ * Keys a connection may not take. An MCP connection's key is its server name, and the Copilot
+ * runtime switches its own GitHub server off by name unless the spec defines one called that, so
+ * a connection named "GitHub MCP server" would keep the unguarded built-in one switched on.
+ */
+const RESERVED_KEYS = ["github-mcp-server"];
 
 export const cliToolName = (key: string) => `run_${key.replace(/-/g, "_")}`;
 export const flowToolName = (key: string) => `flow_${key.replace(/-/g, "_")}`;
@@ -497,7 +547,21 @@ export class ConnectionHub {
         const current = this.get(id);
         if (!current) throw new Error(`Connection ${id} not found`);
         this.store.db.prepare("DELETE FROM connections WHERE id = ?").run(current.id);
+        this.store.db.prepare("DELETE FROM connection_tools WHERE connection_id = ?").run(current.id);
         this.bus.emit("change", "connections");
+    }
+
+    /**
+     * An MCP server's tools are only known once it has been started, so the names from the last
+     * successful test are kept for people to see without starting it again.
+     */
+    rememberTools(id: string, tools: string[]) {
+        this.store.db.prepare("INSERT INTO connection_tools (connection_id, tools, checked_at) VALUES (?,?,?) ON CONFLICT (connection_id) DO UPDATE SET tools = excluded.tools, checked_at = excluded.checked_at").run(id, JSON.stringify(tools), new Date().toISOString());
+        this.bus.emit("change", "connections");
+    }
+    knownTools(id: string): { tools: string[]; checkedAt: string } | null {
+        const row = this.store.db.prepare("SELECT tools, checked_at FROM connection_tools WHERE connection_id = ?").get(id) as { tools: string; checked_at: string } | undefined;
+        return row ? { tools: JSON.parse(row.tools), checkedAt: row.checked_at } : null;
     }
 
     /** Agents whose active revision uses a connection. */
@@ -555,7 +619,7 @@ export class ConnectionHub {
     private uniqueKey(name: string) {
         const base = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "connection";
         let key = base;
-        for (let i = 2; this.get(key); i++) key = `${base}-${i}`;
+        for (let i = 2; this.get(key) || RESERVED_KEYS.includes(key); i++) key = `${base}-${i}`;
         return key;
     }
 }

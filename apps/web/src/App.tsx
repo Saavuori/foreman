@@ -2,14 +2,13 @@ import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { getCapabilities, go, onUnauthorised, setToken, useLive, useRoute, useRpc } from "./api.ts";
 import { AgentStudio, NewAgent } from "./pages/AgentStudio.tsx";
 import { Connect } from "./pages/Connect.tsx";
-import { Connections } from "./pages/Connections.tsx";
 import { Home } from "./pages/Home.tsx";
 import { Activity, Agents, Approvals, Runs } from "./pages/Lists.tsx";
 import { RunDetail } from "./pages/RunDetail.tsx";
 import { Work } from "./pages/Work.tsx";
 import { Notifications } from "./pages/Notifications.tsx";
 import { Secrets } from "./pages/Secrets.tsx";
-import { PowerPlatform } from "./pages/PowerPlatform.tsx";
+import { Tools } from "./pages/Tools.tsx";
 import { Lamp, Modal, ToastProvider } from "./ui.tsx";
 
 // The town brings in a 3D renderer; load it only when someone opens the page.
@@ -20,11 +19,10 @@ const NAV = [
     { path: "/work", label: "Work", match: "work" },
     { path: "/town", label: "Town", match: "town" },
     { path: "/agents", label: "Agents", match: "agents" },
-    { path: "/connections", label: "Connections", match: "connections" },
+    { path: "/tools", label: "Tools", match: "tools" },
     { path: "/runs", label: "Runs", match: "runs" },
     { path: "/approvals", label: "Approvals", match: "approvals" },
     { path: "/notifications", label: "Notifications", match: "notifications" },
-    { path: "/powerplatform", label: "Power Platform", match: "powerplatform" },
     { path: "/activity", label: "Activity", match: "activity" },
     { path: "/secrets", label: "Secrets", match: "secrets" },
     { path: "/connect", label: "Connect", match: "connect" },
@@ -45,8 +43,11 @@ function Page({ route }: { route: string[] }) {
             );
         case "agents":
             return id === "new" ? <NewAgent /> : id ? <AgentStudio key={id} agentId={id} /> : <Agents />;
+        case "tools":
+            return <Tools key={id ?? ""} id={id} />;
+        // Old addresses, kept so links and bookmarks still land somewhere sensible.
         case "connections":
-            return <Connections />;
+            return <Tools />;
         case "runs":
             return id ?<RunDetail key={id} runId={id} /> : <Runs />;
         case "notifications":
@@ -58,7 +59,7 @@ function Page({ route }: { route: string[] }) {
         case "secrets":
             return <Secrets />;
         case "powerplatform":
-            return <PowerPlatform />;
+            return <Tools id="powerplatform" />;
         case "connect":
             return <Connect selected={id} />;
         default:

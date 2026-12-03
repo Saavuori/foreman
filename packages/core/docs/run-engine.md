@@ -106,7 +106,14 @@ The run's `run_started` event lists the connections used and any `missingConnect
 (deleted since the agent was saved); those are left out of the run rather than failing it.
 
 MCP connections need the Copilot runtime to load, like any MCP server; since SDK 2.x they load
-on an agent's own model key too, without a Copilot account. `connections.test` starts one through `ForemanOptions.probeMcp` (from `apps/server`).
+on an agent's own model key too, without a Copilot account. `connections.test` starts one through `ForemanOptions.probeMcp` (from `apps/server`) and keeps
+the tool names it lists (`ConnectionHub.rememberTools`, table `connection_tools`), so
+`tools.catalog` can show an MCP server's tools without starting it again.
+
+`tools.catalog` (`capabilities/tools.ts`) groups connections by preset into the integrations the
+Tools page shows: Jira, Confluence (`confluence-*`), GitHub (`github-*`), Teams (`teams-post`,
+`teams-ask`) and other; Power Platform and Jira also list Foreman's own tools by `group`. A new
+preset that belongs to one of them needs its id added to `GROUPS` there, or it lands under other.
 
 ## Writing a runtime (`runtime.ts`)
 

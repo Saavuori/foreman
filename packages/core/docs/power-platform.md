@@ -2,7 +2,7 @@
 
 Files: `src/powerplatform.ts` (client, hub), `src/pptools.ts` (the agents' `pp_*` tools),
 `src/mockpowerplatform.ts` (the practice tenant), `src/capabilities/powerplatform.ts`,
-`apps/web/src/pages/PowerPlatform.tsx`. Design and reasoning: [PLAN-3-power-platform.md](../../../PLAN-3-power-platform.md).
+`apps/web/src/pages/PowerPlatform.tsx` (on Tools → Power Platform). Design and reasoning: [PLAN-3-power-platform.md](../../../PLAN-3-power-platform.md).
 
 Foreman is used by a **platform team** that administers a Power Platform tenant: environments,
 access, governance. It is not for building solutions; there are no ALM tools on purpose.

@@ -1638,6 +1638,54 @@ table.grid th.num {
     color: var(--stop);
 }
 
+/* ── Tools ───────────────────────────────────────────────────────────── */
+.tool-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr));
+    gap: 16px;
+}
+.tool-card {
+    cursor: pointer;
+}
+.tool-card:hover {
+    border-color: var(--ink-3);
+}
+.tool-card h3 a {
+    color: inherit;
+    text-decoration: none;
+}
+.tool-card .kv dd {
+    text-align: left;
+}
+.tag.stop {
+    background: var(--stop-wash);
+    color: var(--stop);
+}
+.tool-desc {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+.tool-desc.open {
+    display: block;
+}
+.split.halves {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+@media (max-width: 1020px) {
+    .split.halves {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
 /* ── Notifications ─────────────────────────────────────────────────────── */
 .nav a .count.quiet {
     background: var(--sunken);

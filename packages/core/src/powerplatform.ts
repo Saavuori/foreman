@@ -294,7 +294,7 @@ export class PowerPlatformHub {
         const existing = this.clients.get(key);
         if (existing) return existing;
         const ready = this.identityReady(connection);
-        if (!ready.ok) throw new Error(`The Power Platform ${connection} connection is not set up: ${ready.detail}. Set it up under Power Platform.`);
+        if (!ready.ok) throw new Error(`The Power Platform ${connection} connection is not set up: ${ready.detail}. Set it up under Tools → Power Platform.`);
         const mock = this.isMock();
         const identity = s[connection];
         const client = new PowerPlatformClient({

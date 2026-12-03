@@ -17,6 +17,7 @@ Files: `src/registry.ts` (machinery), `src/capabilities/*.ts` (definitions).
 | `connections.ts` | `connections.*` (tools set up once and given to agents: MCP servers, command lines, Power Automate flows, Jira) |
 | `setup.ts` | `setup.*` (the getting-started checklist), `agents.templates`, `agents.example_task`, `samples.*` |
 | `powerplatform.ts` | `powerplatform.*` (connection, test, environments, protect) |
+| `tools.ts` | `tools.catalog`: every integration (Power Platform, Jira, Confluence, GitHub, Teams, other) with its state, settings, tools and agents — what the Tools page shows |
 | `ops.ts` | `triggers.*`, `insights.*`, `audit.list`, `system.*`, `capabilities.search` |
 
 ## Anatomy

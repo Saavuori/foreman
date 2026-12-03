@@ -47,7 +47,7 @@ export const connectionCapabilities = [
         name: "connections.presets",
         title: "Connection presets",
         description:
-            "Ready-made connections: Jira (Foreman's own tools), Confluence Data Center or Cloud (mcp-atlassian MCP server), Azure CLI, Power Platform CLI, the Azure MCP server, Power Automate flows (post to Teams, ask a person in Teams, or any flow with an HTTP trigger), and any other command-line tool or MCP server. A field marked practice can be filled with the address from mockflows.create. Each lists the fields to fill in and what it needs on the server. Create one with connections.create { preset, name, values }.",
+            "Ready-made connections: Jira (Foreman's own tools), Confluence Data Center or Cloud (mcp-atlassian MCP server), GitHub (GitHub's MCP server, or the gh command line), Azure CLI, Power Platform CLI, the Azure MCP server, Power Automate flows (post to Teams, ask a person in Teams, or any flow with an HTTP trigger), and any other command-line tool or MCP server. A field marked practice can be filled with the address from mockflows.create. Each lists the fields to fill in and what it needs on the server. Create one with connections.create { preset, name, values }.",
         readOnly: true,
         input: z.object({}),
         handler: () => CONNECTION_PRESETS.map(({ build: _build, ...p }) => p),
@@ -145,7 +145,7 @@ export const connectionCapabilities = [
         name: "connections.test",
         title: "Test connection",
         description:
-            "Check that a connection works from this server: a command-line tool runs its harmless test command (e.g. `az account show`), an MCP server is started and its tools are listed, Jira is reached with the configured sign-in, a \"post to Teams\" flow posts a test card. Other flows are not called, because calling them may change something; only their stored address is checked. `ok` false comes with what went wrong.",
+            "Check that a connection works from this server: a command-line tool runs its harmless test command (e.g. `az account show`), an MCP server is started and its tools are listed (and remembered for tools.catalog), Jira is reached with the configured sign-in, a \"post to Teams\" flow posts a test card. Other flows are not called, because calling them may change something; only their stored address is checked. `ok` false comes with what went wrong.",
         input: z.object({ connectionId: z.string() }),
         handler: async (ctx, { connectionId }) => {
             const c = requireConnection(ctx, connectionId);
@@ -160,7 +160,7 @@ export const connectionCapabilities = [
                     const url = ctx.vault.resolve(`{{secret:${f.urlSecret}}}`);
                     if (!/^https:\/\//i.test(url) && !url.startsWith(ctx.flows.mock.origin + "/")) return { ok: false, detail: "The stored address does not start with https://. Paste the trigger's HTTP URL again." };
                     if (f.mode !== "post") return { ok: true, detail: `The address is stored. Not called: ${f.mode === "ask" ? "it would put a question to a person" : "calling it may change something"}. Try it from an agent's test bench.`, tools: [flowToolName(c.key)] };
-                    const event = { kind: "custom" as const, severity: "info" as const, title: `Test from Foreman: ${c.name}`, text: "Agents with this connection can post here.", facts: [] as [string, string][], links: [], path: "/connections", dedupeKey: "test" };
+                    const event = { kind: "custom" as const, severity: "info" as const, title: `Test from Foreman: ${c.name}`, text: "Agents with this connection can post here.", facts: [] as [string, string][], links: [], path: "/tools", dedupeKey: "test" };
                     await ctx.flows.call(url, { foreman: 1, mode: "notify", event, card: toAdaptiveCard(event) }, { entra: f.entra });
                     return { ok: true, detail: "The flow took a test card.", tools: [flowToolName(c.key)] };
                 }
@@ -178,6 +178,7 @@ export const connectionCapabilities = [
                 const server = c.mcp!;
                 const resolved = server.type === "stdio" ? { ...server, env: Object.fromEntries(Object.entries(server.env).map(([k, v]) => [k, ctx.vault.resolve(v)])) } : { ...server, headers: Object.fromEntries(Object.entries(server.headers).map(([k, v]) => [k, ctx.vault.resolve(v)])) };
                 const tools = await probe(resolved, AbortSignal.timeout(90_000));
+                ctx.connections.rememberTools(c.id, tools);
                 return { ok: true, detail: `Started; it offers ${tools.length} tool${tools.length === 1 ? "" : "s"}.`, tools };
             } catch (e) {
                 return { ok: false, detail: ctx.vault.scrub(e instanceof Error ? e.message : String(e)).slice(0, 600) };

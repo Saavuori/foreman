@@ -17,15 +17,17 @@ first.
 | `src/styles.css` | All styles, in labelled sections |
 | `src/pages/Home.tsx` | Board (overview); also exports `ApprovalTicket`, `RunRows` |
 | `src/pages/GetStarted.tsx` | The getting-started checklist on the Board (`setup.status`), sample data buttons |
-| `src/pages/Work.tsx` | Work board, queue, ticket drawer, routing & intake, Jira connection |
+| `src/pages/Work.tsx` | Work board, queue, ticket drawer, routing rules |
 | `src/pages/WorkViews.tsx` | Timeline, Flow (charts), Batches |
 | `src/pages/AgentStudio.tsx` | New agent (from a template or blank), the studio (spec editor, test bench with an example task, triggers, revisions) |
 | `src/pages/Lists.tsx` | Agents, Runs, Approvals, Activity lists |
 | `src/pages/RunDetail.tsx` | One run |
-| `src/pages/Notifications.tsx` | Inbox, Teams preview, channels & rules, delivery log |
-| `src/pages/Connections.tsx` | Connections: add from a preset (secret fields go to `secrets.set` first), test, rules, delete. Agents pick them under Tools in the studio |
+| `src/pages/Notifications.tsx` | Inbox, Teams preview, channels & rules, delivery log; exports `FlowSetup` (Power Automate settings), shown on Tools → Teams |
+| `src/pages/Tools.tsx` | Tools (`#/tools`): one card per integration from `tools.catalog` — Power Platform, Jira, Confluence, GitHub, Teams, other — with state, settings, tools and agents; `#/tools/<id>` shows its tools table and its configuration. `#/connections` and `#/powerplatform` still land here |
+| `src/pages/Connections.tsx` | `ConnectionList`: a tool's connections — add from its presets (secret fields go to `secrets.set` first), test, rules, delete. Agents pick them under Tools in the studio |
+| `src/pages/JiraSettings.tsx` | Jira site and sign-in, intake filter, updates to tickets, instant pickup, mock Jira (on Tools → Jira; routing rules stay on Work) |
 | `src/pages/Secrets.tsx` | Secrets |
-| `src/pages/PowerPlatform.tsx` | Power Platform: connection (reader and operator identities), environments and protection, which agents use it |
+| `src/pages/PowerPlatform.tsx` | Power Platform settings (reader and operator identities, environments and protection), shown `embedded` on Tools → Power Platform |
 | `src/pages/Connect.tsx` | MCP connection details and the capability console |
 | `src/pages/Town.tsx` | The Town: mounts `TownView` from `@foreman/town`, the theme and Christmas switches, the Tools used list. Lazy-loaded |
 | `src/town/feed.ts` | Feeds the town from capabilities and live topics (see [packages/town/AGENTS.md](../../packages/town/AGENTS.md)) |
@@ -53,7 +55,7 @@ await run(() => rpc("work.hold", { itemId, held: true }), "Held");     // write,
 - **`useTick(ms)`** re-renders on a timer, for relative times ("12s ago").
 - Because of live updates, do not copy server data into state to "keep" it. Local state is for
   form drafts and view choices only. Forms that edit settings copy the server value once (see
-  the `useEffect` that fills `form` / `conn` / `wb` in `Work.tsx`).
+  the `useEffect` that fills `form` / `conn` / `wb` in `JiraSettings.tsx`).
 
 Types from `@foreman/core` may be imported **as types only**; most pages use `any` for
 capability results.

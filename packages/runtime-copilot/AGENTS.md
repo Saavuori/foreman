@@ -47,7 +47,8 @@ on 2.x.
 - **The runtime adds its own `github-mcp-server`**, signed in as whoever is logged in on the
   machine (the `gh` CLI user). Its read tools ran **without any permission request**, so past
   Foreman's guardrails, and reached api.github.com. The adapter therefore always passes
-  `mcp.disabledServers: ["github-mcp-server"]` (unless the spec defines a server of that name).
+  `mcp.disabledServers: ["github-mcp-server"]` (unless the spec defines a server of that name;
+  a connection never gets that key — `RESERVED_KEYS` in `packages/core/src/connections.ts`).
   A test asserts no GitHub tool appears in the trace; on 2.x `session.rpc.mcp.list()` reports it
   as `disabled`.
 - **An agent's own MCP servers load on 2.x without a Copilot account.** (1.x filtered them out

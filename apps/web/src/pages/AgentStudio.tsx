@@ -326,11 +326,11 @@ export function AgentStudio({ agentId }: { agentId: string }) {
                                             deleted connection
                                         </button>
                                     ))}
-                                    <a className="btn ghost sm" href="#/connections">
+                                    <a className="btn ghost sm" href="#/tools">
                                         {connections.data?.length ? "Manage connections" : "Set up a connection"}
                                     </a>
                                 </div>
-                                <span className="hint">Jira, Confluence, Azure CLI, Power Platform CLI and other tools, set up once under Connections with their own rules. Switch on the ones this agent needs.</span>
+                                <span className="hint">Jira, Confluence, GitHub, Azure CLI and other tools, set up once under <a href="#/tools">Tools</a> with their own rules. Switch on the ones this agent needs.</span>
                             </div>
                             <div className="field">
                                 <span className="label">Built-in tools</span>
@@ -367,7 +367,7 @@ export function AgentStudio({ agentId }: { agentId: string }) {
                                         ))}
                                 </div>
                                 <span className="hint">
-                                    Work on any runtime. Every agent can report progress and ask a person a question. The Jira tools act on the site set under Work → Routing &amp; intake; add a guardrail such as <code className="mono">jira_transition → ask</code> to keep a person in the loop.
+                                    Work on any runtime. Every agent can report progress and ask a person a question. The Jira tools act on the site set under <a href="#/tools/jira">Tools → Jira</a>; add a guardrail such as <code className="mono">jira_transition → ask</code> to keep a person in the loop.
                                 </span>
                             </div>
                             <div className="field">
@@ -389,7 +389,7 @@ export function AgentStudio({ agentId }: { agentId: string }) {
                                     <Segmented label="Power Platform connection" value={spec.powerPlatform?.connection ?? "reader"} onChange={(connection) => set({ powerPlatform: { connection } })} options={[{ value: "reader", label: "Reader (read only)" }, { value: "operator", label: "Operator (may change)" }]} />
                                 </div>
                                 <span className="hint">
-                                    Act on the tenant set under <a href="#/powerplatform">Power Platform</a>. Change and destructive tools work only when the agent signs in as the operator, never on a protected environment, and always through the guardrails below. Destructive tools are denied until a rule such as <code className="mono">pp_env_reset@sandbox → ask</code> lets them through.
+                                    Act on the tenant set under <a href="#/tools/powerplatform">Tools → Power Platform</a>. Change and destructive tools work only when the agent signs in as the operator, never on a protected environment, and always through the guardrails below. Destructive tools are denied until a rule such as <code className="mono">pp_env_reset@sandbox → ask</code> lets them through.
                                 </span>
                             </div>
                             <JsonField label="MCP servers" rows={4} emptyAs={{}} value={Object.keys(spec.mcpServers).length ? spec.mcpServers : undefined} onChange={(mcpServers) => set({ mcpServers })} hint='Keyed by name, e.g. {"github": {"type": "http", "url": "https://…"}} or {"files": {"type": "stdio", "command": "npx", "args": ["…"]}}. Put {{secret:NAME}} where a key goes; the value comes from Secrets when the run starts.' />
