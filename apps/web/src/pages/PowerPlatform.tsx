@@ -19,7 +19,8 @@ const RULE_EXAMPLES: [string, string][] = [
     ["pp_access_grant@role:System Administrator → deny", "Never handed out by an agent"],
 ];
 
-export function PowerPlatform() {
+/** The Power Platform settings. `embedded` leaves out the page frame, for the Tools page. */
+export function PowerPlatform({ embedded = false }: { embedded?: boolean }) {
     useTick(30_000);
     const settings = useRpc<any>("powerplatform.settings", {}, ["powerplatform", "agents"]);
     const envs = useRpc<any>("powerplatform.environments", {}, ["powerplatform"]);
@@ -60,14 +61,14 @@ export function PowerPlatform() {
     const onList = new Set<string>(s?.protectedEnvironments ?? []);
 
     return (
-        <div className="page">
-            <header className="page-head">
+        <div className={embedded ? "stack" : "page"}>
+            {embedded ? null : <header className="page-head">
                 <div className="grow">
                     <h1>Power Platform</h1>
                     <p>The tenant your platform team runs. Agents act on it only through Foreman's Power Platform tools: a reader identity for every read, an operator identity for changes, and guardrails that can name the environment.</p>
                 </div>
                 {s ? <span className={`tag ${s.usingPracticeTenant ? "" : "hivis"}`}>{s.usingPracticeTenant ? "Practice tenant" : "Your tenant"}</span> : null}
-            </header>
+            </header>}
             <ErrorBanner error={settings.error} />
             {s?.usingPracticeTenant ? (
                 <div className="banner">

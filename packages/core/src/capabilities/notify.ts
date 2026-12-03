@@ -9,6 +9,7 @@ const present = (c: Channel) => ({
     kind: c.kind,
     enabled: c.enabled,
     address: c.kind === "mock_teams" ? "Built-in preview" : c.webhookUrl ? maskUrl(c.webhookUrl) : "No address — enter the flow's address again",
+    hasAddress: c.kind === "mock_teams" || !!c.webhookUrl,
     entra: c.kind === "teams_flow" ? c.entra : undefined,
     createdAt: c.createdAt,
 });

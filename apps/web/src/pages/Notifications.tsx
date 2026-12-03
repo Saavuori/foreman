@@ -182,7 +182,7 @@ function TeamsPreview({ channels }: { channels: any[] }) {
     );
 }
 
-function FlowSetup({ flows }: { flows: any }) {
+export function FlowSetup({ flows }: { flows: any }) {
     const { busy, run } = useAction();
     const [form, setForm] = useState<any>(null);
     useEffect(() => {
@@ -382,7 +382,21 @@ function Setup({ channels, agents, settings, flows }: { channels: any[]; agents:
                     </form>
                 </div>
 
-                <FlowSetup flows={flows} />
+                <div className="card">
+                    <div className="card-head">
+                        <h3>Power Automate</h3>
+                        <span className="grow" />
+                        <a className="btn sm" href="#/tools/teams">
+                            Teams settings
+                        </a>
+                    </div>
+                    <div className="card-body">
+                        <span className="hint">
+                            {flows?.approvers?.length ? `${flows.approvers.length} named ${flows.approvers.length === 1 ? "person" : "people"} may decide from Teams. ` : "Anyone who sees a card may decide from Teams. "}
+                            Who may decide, the Entra sign-in for flows and what was recently sent to Teams are under Tools → Teams.
+                        </span>
+                    </div>
+                </div>
 
                 <div className="card">
                     <div className="card-head">

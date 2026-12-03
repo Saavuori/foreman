@@ -11,31 +11,30 @@ const RULE_HINT: Record<string, string> = {
 };
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "connection";
 
-export function Connections() {
+/**
+ * The connections that make up one tool on the Tools page: their cards, and adding one from the
+ * presets that belong there. `ids` and `presets` come from tools.catalog.
+ */
+export function ConnectionList({ ids, presets: presetIds, addLabel = "Add connection", empty }: { ids: string[]; presets: string[]; addLabel?: string; empty: string }) {
     const connections = useRpc<any[]>("connections.list", {}, ["connections", "agents"]);
     const presets = useRpc<any[]>("connections.presets", {}, []);
     const [adding, setAdding] = useState(false);
-    const list = connections.data ?? [];
+    const list = (connections.data ?? []).filter((c) => ids.includes(c.id));
+    const choices = (presets.data ?? []).filter((p) => presetIds.includes(p.id));
     return (
-        <div className="page">
-            <header className="page-head">
-                <div className="grow">
-                    <h1>Connections</h1>
-                    <p>The tools agents use — Jira, Confluence, the Azure and Power Platform command lines, Power Automate flows, any MCP server. Set each up once with its rules, then switch it on for the agents that need it.</p>
-                </div>
-                {list.length && !adding ? (
-                    <button className="btn primary" onClick={() => setAdding(true)}>
-                        Add connection
-                    </button>
-                ) : null}
-            </header>
+        <div className="stack" style={{ gap: 14 }}>
             <ErrorBanner error={connections.error} />
-            {adding || (connections.data && !list.length) ? <AddConnection presets={presets.data ?? []} onDone={() => setAdding(false)} cancellable={list.length > 0} /> : null}
-            {list.length ? (
-                <div className="stack" style={{ gap: 14 }}>
-                    {list.map((c) => (
-                        <ConnectionCard key={c.id} connection={c} />
-                    ))}
+            {list.map((c) => (
+                <ConnectionCard key={c.id} connection={c} />
+            ))}
+            {adding ? (
+                <AddConnection presets={choices} onDone={() => setAdding(false)} cancellable />
+            ) : choices.length ? (
+                <div className="row" style={{ gap: 10 }}>
+                    <button className={`btn ${list.length ? "" : "primary"}`} onClick={() => setAdding(true)}>
+                        {addLabel}
+                    </button>
+                    {!list.length ? <span className="hint">{empty}</span> : null}
                 </div>
             ) : null}
         </div>
@@ -43,14 +42,14 @@ export function Connections() {
 }
 
 function AddConnection({ presets, onDone, cancellable }: { presets: any[]; onDone: () => void; cancellable: boolean }) {
-    const [presetId, setPresetId] = useState<string | null>(null);
+    const [presetId, setPresetId] = useState<string | null>(presets.length === 1 ? presets[0].id : null);
     const preset = presets.find((p) => p.id === presetId);
     return (
-        <section className="card" style={{ marginBottom: 20 }}>
+        <section className="card">
             <div className="card-head">
                 <h3>{preset ? preset.name : "Add a connection"}</h3>
                 <span className="grow" />
-                {preset ? (
+                {preset && presets.length > 1 ? (
                     <button className="btn ghost sm" onClick={() => setPresetId(null)}>
                         Choose another
                     </button>

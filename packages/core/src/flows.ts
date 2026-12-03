@@ -167,7 +167,7 @@ export class FlowHub {
         const mock = this.isMock(url);
         const key = `${mock}:${s.tenantId}:${s.clientId}`;
         if (this.token?.key === key && this.token.until > Date.now()) return this.token.value;
-        if (!mock && (!s.tenantId || !s.clientId || !s.secretName)) throw new Error("This flow needs Foreman's Entra sign-in: set the tenant, app id and client secret under Notifications → Power Automate (flows.configure)");
+        if (!mock && (!s.tenantId || !s.clientId || !s.secretName)) throw new Error("This flow needs Foreman's Entra sign-in: set the tenant, app id and client secret under Tools → Teams (flows.configure)");
         const login = mock ? `${this.mock.origin}/login` : "https://login.microsoftonline.com";
         const body = new URLSearchParams({ grant_type: "client_credentials", client_id: mock ? s.clientId || "mock-foreman" : s.clientId, client_secret: mock ? "practice" : this.options.vault.use(s.secretName), scope: FLOW_SCOPE });
         const res = await this.send(`${login}/${encodeURIComponent(mock ? "practice" : s.tenantId)}/oauth2/v2.0/token`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: body.toString(), signal: AbortSignal.timeout(10_000) });

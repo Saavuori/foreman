@@ -16,6 +16,7 @@ import { NotifyHub } from "./notify.ts";
 import { FlowHub } from "./flows.ts";
 import { flowsCapabilities } from "./capabilities/flows.ts";
 import { powerPlatformCapabilities } from "./capabilities/powerplatform.ts";
+import { toolsCapabilities } from "./capabilities/tools.ts";
 import { MockPowerPlatform } from "./mockpowerplatform.ts";
 import { PowerPlatformHub } from "./powerplatform.ts";
 import { MockJira } from "./jira.ts";
@@ -90,7 +91,7 @@ export function createForeman(options: ForemanOptions): Services & { start(): vo
     engine.setToolHost({ jira: () => work.jira(), powerPlatform: () => powerPlatform, flows: () => flows, agentName: (id) => store.getAgent(id)?.name });
     const batches = new BatchHub(store, bus, work, notify, { baseUrl: options.baseUrl });
     const registry = new Registry();
-    registry.register(...agentCapabilities, ...runCapabilities, ...workCapabilities, ...notifyCapabilities, ...flowsCapabilities, ...vaultCapabilities, ...flowCapabilities, ...setupCapabilities, ...connectionCapabilities, ...powerPlatformCapabilities, ...opsCapabilities);
+    registry.register(...agentCapabilities, ...runCapabilities, ...workCapabilities, ...notifyCapabilities, ...flowsCapabilities, ...vaultCapabilities, ...flowCapabilities, ...setupCapabilities, ...connectionCapabilities, ...powerPlatformCapabilities, ...toolsCapabilities, ...opsCapabilities);
     const services: Services = { store, bus, engine, connections, triggers, work, mockJira, notify, vault, batches, flows, powerPlatform, runtimes, registry, info: { version: "0.1.0", dataDir: options.memory ? "memory (nothing is saved)" : options.dataDir, baseUrl: options.baseUrl, startedAt: new Date().toISOString() } };
     registry.bind(services);
     // An answer from Teams is decided by the same capability as a click in Foreman, audited as the Teams user.

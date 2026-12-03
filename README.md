@@ -102,7 +102,7 @@ turn. The page reads only what the other pages read (`agents.list`, `runs.list`,
 
 ## Connecting a real Jira
 
-Under **Work → Routing & intake → Jira connection**, enter the site address and how to sign in:
+Under **Tools → Jira → Jira connection**, enter the site address and how to sign in:
 
 - **Jira Cloud** — the account's email and an [API token](https://id.atlassian.com/manage-profile/security/api-tokens).
 - **Jira Data Center** — a personal access token.
@@ -126,13 +126,18 @@ through the agent's guardrails, so a rule `jira_transition → ask` keeps a pers
 
 ![Agent studio for "Bug triage": instructions, runtime, mock scenario, built-in tools, and on the side a test bench, triggers and revisions](docs/screenshots/agent-studio.png)
 
-## Tools: Jira, Confluence, Azure, Power Platform and more
+## Tools: Power Platform, Jira, Confluence, GitHub, Teams and more
 
-Set each tool up once under **Connections**, then switch it on for the agents that need it in the
-studio's Tools section. A change to a connection reaches every agent that uses it from its next run.
+Everything Foreman and its agents reach is under **Tools**: Power Platform, Jira, Confluence,
+GitHub, Teams and other tools. The overview shows, for each one, whether it is set up, its main
+settings, the tools it gives agents (what each does, and whether it reads, changes or destroys)
+and which agents use it; open one to configure it. The same list is `tools.catalog` over MCP.
+Set each tool up once, then switch it on for the agents that need it in the studio's Tools
+section. A change to a connection reaches every agent that uses it from its next run.
 
 - **Presets** for Jira (Foreman's own tools), Confluence Data Center and Cloud (the
-  `mcp-atlassian` MCP server), the Azure CLI, the Power Platform CLI (`pac`), the Azure MCP
+  `mcp-atlassian` MCP server), GitHub (GitHub's MCP server, or the `gh` command line with its own
+  token), the Azure CLI, the Power Platform CLI (`pac`), the Azure MCP
   server, Power Automate flows, and any other command-line tool or MCP server. Tokens typed into a preset go straight
   into the encrypted vault. For administering a Power Platform tenant, prefer the dedicated tools
   below: they have per-agent identities and protected environments, which `pac` cannot give.
@@ -148,15 +153,15 @@ studio's Tools section. A change to a connection reaches every agent that uses i
   *Other Power Automate flow* calls any flow with an HTTP trigger — you say what the agent fills
   in and whether calling it changes or deletes something, and the guardrails decide from that. The
   flow's address is kept in the vault; the agent never sees it.
-- **Test** runs a harmless command (`az account show`, `pac org who`) or starts the MCP server and
-  lists its tools.
+- **Test** runs a harmless command (`az account show`, `pac org who`, `gh api user`) or starts the
+  MCP server and lists its tools; Tools then shows those tool names without starting it again.
 
-Honest limits: MCP server connections (Confluence, Azure MCP) load only on the Copilot runtime with
-a Copilot account, like any agent MCP server. `pac` keeps one sign-in per user on the server, so
+Honest limits: MCP server connections (Confluence, GitHub, Azure MCP) load only on the Copilot runtime
+(with a Copilot account or the agent's own model key), not in the simulator, like any agent MCP server. `pac` keeps one sign-in per user on the server, so
 every Power Platform connection uses the profile selected there. Commands run in a temporary
 folder, not in a repository or the agent's workspace, so tools that act on local files (such as
 `git log`) need the path in their arguments. None of the presets has been run
-against a real Azure tenant, Power Platform environment or Confluence yet; only the command
+against a real Azure tenant, Power Platform environment, Confluence or GitHub yet; only the command
 runner, the rules and the MCP test (against Foreman's own MCP endpoint) are tested.
 
 ## Power Platform administration
@@ -179,7 +184,7 @@ can **name the environment**: `pp_env_reset@sandbox → ask`, `*@group:Finance �
 where Power Platform can, checks the change with it, so an approval reads "Reset HR Dev (sandbox,
 group HR) … Checked: would be accepted".
 
-Until you set the API address under **Power Platform**, everything runs against a built-in
+Until you set the API address under **Tools → Power Platform**, everything runs against a built-in
 practice tenant with seven environments, users, roles and backups. The sample data adds three
 platform agents and five platform tickets (project PLAT) to the practice Jira. Not tried against a
 real tenant yet; see [the area guide](packages/core/docs/power-platform.md) for what is unverified.
@@ -214,7 +219,7 @@ Every delivery is logged with its result; failures are retried twice.
 
 ![Teams preview: "Approval needed" cards from a Power Automate flow with Approve and Deny buttons, and one already answered](docs/screenshots/teams-preview.png)
 
-Jira can also call Foreman: give Jira the address under Work → Routing & intake → Instant pickup
+Jira can also call Foreman: give Jira the address under Tools → Jira → Instant pickup
 as a webhook, and new tickets are picked up at once instead of at the next check.
 
 ## No Copilot subscription needed
