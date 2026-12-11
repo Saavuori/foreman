@@ -1,4 +1,4 @@
-# Foreman phase 4 — running in Azure, with sign-in and a view-only mode
+# Foreman phase 4 — Azure Container Apps, with sign-in and a view-only mode
 
 > Drafted 2026-12-11. Nothing here is built yet. Builds on the server and capability registry
 > (`apps/server/AGENTS.md`, `packages/core/src/registry.ts`).
@@ -25,76 +25,228 @@
 | Database | SQLite stays, on an **Azure Files** share, with journal mode switchable to `DELETE` | WAL needs shared memory and does not work on a network file system. One process, one connection, so the rollback journal is safe. Moving to Postgres is out of scope |
 | Secrets | `FOREMAN_SECRET_KEY` and the MCP tokens are Container Apps secrets that reference **Key Vault**, read through the app's managed identity | The vault key must never sit in the file share next to the database it protects |
 
-### Alternative considered: a small VM
+If SQLite on Azure Files proves too slow under real load, the fallback is a small Linux VM with a
+Premium SSD (WAL works there) and `oauth2-proxy` for sign-in; §4–§6 are unchanged apart from
+which headers carry the principal. Not planned unless measured.
 
-A B2s/B2ms Linux VM with a Premium SSD, Foreman under systemd, Caddy or nginx in front, and
-`oauth2-proxy` for Entra sign-in. Better for SQLite (a real disk, WAL works) and for the Copilot
-runtime's workspaces, but someone patches the OS and runs the proxy. Choose it if Azure Files
-proves too slow under real load. Everything in §4–§6 is the same on a VM except that the
-principal comes from `oauth2-proxy`'s headers instead of Easy Auth's (§4.2 keeps that one
-function swappable).
+## 3. Azure Container Apps design
 
-## 3. Azure layout
+### 3.1 Resources
 
 ```
-Resource group  rg-foreman
-├── Container Apps environment  cae-foreman        (Log Analytics workspace attached)
-│   └── Container app  foreman                      1 replica, 1 vCPU / 2 GiB, ingress external, HTTPS only
-│        ├── Authentication: Entra ID, "Require authentication", excluded paths (§3.2)
-│        ├── Volume: Azure Files share "foreman-data" → /data
-│        └── Secrets → Key Vault: foreman-secret-key, foreman-mcp-token, foreman-mcp-view-token
-├── Storage account  stforeman…   (file share foreman-data, + blob container for backups)
-├── Key Vault  kv-foreman
-├── Container registry  crforeman  (or GitHub Container Registry)
-└── User-assigned managed identity  id-foreman  (AcrPull, Key Vault Secrets User)
+Resource group  rg-foreman-<env>                          (env = test, prod)
+├── Log Analytics workspace  log-foreman
+├── Container Apps environment  cae-foreman              Consumption workload profile
+│   ├── Storage definition  foreman-data  → Azure Files share (SMB, managed identity auth)
+│   ├── Container app  foreman                           the server (§3.2)
+│   └── Container Apps job  foreman-backup               nightly database backup (§3.7)
+├── Storage account  stforeman<suffix>                   Standard LRS (ZRS in prod if the region has it)
+│   ├── File share  foreman-data   (classic share; 100 GiB quota is plenty)
+│   └── Blob container  backups    lifecycle rule: delete after 30 days
+├── Key Vault  kv-foreman-<suffix>                       RBAC mode, soft delete + purge protection
+│   └── Secrets  foreman-secret-key, foreman-mcp-token, foreman-mcp-view-token
+├── Container registry  crforeman<suffix>                Basic SKU, admin user off
+└── User-assigned identity  id-foreman                   AcrPull on the registry,
+                                                         Key Vault Secrets User on the vault,
+                                                         Storage Blob Data Contributor on "backups"
+Environment identity (system-assigned on cae-foreman):   Storage File Data SMB MI Admin on the account
 Entra ID
-└── App registration "Foreman"  — redirect URI https://<app>/.auth/login/aad/callback
-     ├── App roles Foreman.Viewer, Foreman.Editor   (+ Foreman.Mcp.* for clients, later)
-     └── Enterprise app: "Assignment required" = yes; groups assigned to roles
+└── App registration  "Foreman (<env>)"                   §3.4
 ```
 
-Infrastructure as Bicep in a new `deploy/azure/` folder (`main.bicep` + a parameters file), so
-the platform team can recreate it. A GitHub Actions workflow builds the image, pushes it, and
-updates the container app (OIDC federated credential, no stored Azure secret).
+One resource group per environment, so a test instance can be torn down whole. Everything is
+in `deploy/azure/main.bicep` with `test.bicepparam` and `prod.bicepparam`; the Entra app
+registration is the one part done by hand or by script (§3.4), because Bicep's Graph support
+needs rights a deployment pipeline should not hold.
 
-### 3.1 Container image
+### 3.2 The container app
 
-New `Dockerfile` at the root:
-
-- `node:22-bookworm-slim` (Node ≥ 22.13 for `node:sqlite`), `npm ci` on Linux so the Copilot SDK
-  pulls its **linux-x64** native binary (the maintainer's lock was produced on Windows; check the
-  optional dependency resolves), `npm run build` for the web app, `tsx` stays as the runner.
-- Runs as a non-root user. `FOREMAN_HOST=0.0.0.0`, `FOREMAN_DATA_DIR=/data`.
-- A `.dockerignore` excluding `data/`, `spike/`, `node_modules`, `apps/web/dist`.
-
-### 3.2 Paths that skip sign-in
-
-Easy Auth "Require authentication" with `globalValidation.excludedPaths`:
-
-| Path | Why excluded | What protects it instead |
+| Setting | Value | Why |
 |---|---|---|
-| `/hooks/*` | Jira and webhook triggers cannot sign in | The secret in the path (already) |
-| `/mcp` | MCP clients send a bearer token, not a browser cookie | `FOREMAN_TOKEN` / `FOREMAN_VIEW_TOKEN` (§4.4) |
+| Revision mode | **Single** | Two live revisions would be two Foremans |
+| Scale | `minReplicas: 1`, `maxReplicas: 1`, no scale rules | One process owns the scheduler, engine and SQLite. Never zero either: Foreman polls Jira and runs schedules with nobody watching |
+| CPU / memory | 1 vCPU / 2 GiB to start | The Copilot CLI is a separate native process per run; raise with `FOREMAN_CONCURRENCY` |
+| Ingress | External, target port 4517, transport auto (HTTP/1.1 needed for SSE), `allowInsecure: false` | HTTPS only, which built-in auth requires |
+| Session affinity | Not needed | One replica |
+| Termination grace | 60 s | Lets `SIGTERM` close the app and the engine cleanly (`main.ts` already handles it) |
+| Probes | Startup + liveness on `GET /healthz` (new, §3.9); readiness the same | The UI's `/` is behind sign-in; probes come from inside the environment, but a dedicated route is clearer and cheap |
+| Identity | `id-foreman` (user-assigned) | Pulls the image, reads Key Vault, writes backups |
+| Volumes | `foreman-data` (AzureFile, `mountOptions: "nobrl,mfsymlinks,cache=strict"`) → `/data`; an `EmptyDir` → `/work` | Database on the share; Copilot workspaces on local scratch (§3.5) |
+| Image | `crforeman<suffix>.azurecr.io/foreman:<git sha>` | Immutable tag per deploy, so a rollback is redeploying an older sha |
 
-Everything else, including `/mock/*`, the static UI and `/api/*`, requires a signed-in person.
-`/mock/*` should additionally be switched off in production (`FOREMAN_MOCKS=0`) once a real Jira
-and real flows are configured, since anyone signed in could otherwise drive the practice
-endpoints.
+**Deploys mean a restart.** A new revision in single mode starts the new replica and then stops
+the old; for a few seconds both exist. Both opening the same SQLite file with `nobrl` (no
+byte-range locks) is the one real hazard in this design. Mitigations, both in slice D:
 
-### 3.3 Environment
+1. Foreman takes an **exclusive lock file** (`/data/foreman.lock`, created with `O_EXCL`,
+   holding the revision name and a heartbeat timestamp refreshed every 10 s). A second process
+   that finds a fresh lock waits, retrying, until the old one's heartbeat stops (≤ 30 s), and
+   only then opens the database. A stale lock (heartbeat older than 30 s) is taken over.
+2. The deploy pipeline accepts this short gap: Foreman is down for up to ~30 s per deploy.
+   Runs in flight when the old process stops follow the engine's existing restart behaviour.
 
-| Variable | Value in Azure |
+### 3.3 Paths and sign-in
+
+`authConfigs/current` on the container app:
+
+```bicep
+resource auth 'Microsoft.App/containerApps/authConfigs@2025-01-01' = {
+  parent: app
+  name: 'current'
+  properties: {
+    platform: { enabled: true }
+    globalValidation: {
+      unauthenticatedClientAction: 'RedirectToLoginPage'
+      redirectToProvider: 'azureactivedirectory'
+      excludedPaths: [ '/hooks/*', '/mcp', '/healthz' ]
+    }
+    identityProviders: {
+      azureActiveDirectory: {
+        enabled: true
+        registration: {
+          openIdIssuer: 'https://login.microsoftonline.com/${tenantId}/v2.0'
+          clientId: entraClientId
+          clientSecretSettingName: 'microsoft-provider-authentication-secret'
+        }
+        validation: { allowedAudiences: [ 'api://${entraClientId}' ] }
+      }
+    }
+    login: { tokenStore: { enabled: false } }   // Foreman needs claims, not the user's tokens
+    httpSettings: { requireHttps: true }
+  }
+}
+```
+
+| Path | Sign-in | What protects it |
+|---|---|---|
+| `/`, `/assets/*`, `/api/*` | Required (redirect to Entra) | Easy Auth cookie; role check in Foreman (§4) |
+| `/hooks/*` | Excluded | The secret in the path, as today |
+| `/mcp` | Excluded | `FOREMAN_TOKEN` (editor) or `FOREMAN_VIEW_TOKEN` (viewer), §4.4 |
+| `/healthz` | Excluded | Returns only `{ ok: true }` |
+| `/mock/*` | Required | And switched off with `FOREMAN_MOCKS=0` once real services are set up |
+| `/.auth/*` | Handled by the platform | Sign-in, sign-out, `/.auth/me` |
+
+**A browser API call after the cookie expires** gets a redirect to `login.microsoftonline.com`,
+which `fetch` cannot follow (CORS), so it fails as a network error, not a 401. The UI treats a
+failed `rpc` with no response as "session expired" and offers a reload, which signs in again.
+Session length is Entra's; the default cookie lifetime is 8 hours.
+
+### 3.4 Entra app registration (once per environment)
+
+Done with a short script in `deploy/azure/entra.ps1` (PowerShell, the maintainer's shell) using
+`az ad app`, or by hand in the portal:
+
+1. Register "Foreman (<env>)", single tenant. Redirect URI (Web):
+   `https://<app fqdn>/.auth/login/aad/callback`. Enable ID tokens.
+2. Expose an API: Application ID URI `api://<client id>`.
+3. App roles (allowed member types: Users/Groups): `Foreman.Viewer`, `Foreman.Editor`.
+   Later, for applications: `Foreman.Mcp.Viewer`, `Foreman.Mcp.Editor` (§4.4 phase 2).
+4. Add a client secret; store it as the container app secret
+   `microsoft-provider-authentication-secret` (a Key Vault reference like the others).
+   Rotate yearly; the script prints the expiry.
+5. Enterprise application → Properties → **Assignment required = Yes**. Assign the groups, for
+   example `PP-Platform-Foreman-Editors` → Editor and `PP-Platform-Foreman-Viewers` → Viewer.
+   Someone in neither group cannot sign in at all.
+6. The `roles` claim arrives in the ID token, and Easy Auth passes it on in
+   `X-MS-CLIENT-PRINCIPAL`. Nested groups are not expanded for app-role assignment, so assign
+   the groups people are direct members of.
+
+### 3.5 Storage
+
+- **Share layout:** `/data/foreman.db` (+ `-journal` while writing), `/data/foreman.lock`,
+  `/data/backup/` (local copies before upload). `vault.key` is never created there because
+  `FOREMAN_SECRET_KEY` is set.
+- **Journal mode:** new `FOREMAN_SQLITE_JOURNAL=delete`. WAL relies on shared memory, which SMB
+  does not provide.
+- **`nobrl`:** SMB byte-range locks are the usual cause of `database is locked` with SQLite on
+  Azure Files. Disabling them is safe only with one process, which the lock file guarantees.
+- **Mount auth:** managed identity on the environment (preview) if the subscription allows
+  previews; otherwise the storage account key in the storage definition. Decide in §8.
+- **Copilot workspaces** (`copilot-home`, run workspaces) go to `/work`, an `EmptyDir` on the
+  replica, via new `FOREMAN_WORK_DIR`. They are many small files, slow on SMB, and re-creatable.
+  Lost on restart, which matches how a run is restarted anyway.
+
+### 3.6 Secrets
+
+All Container Apps secrets are **Key Vault references** read with `id-foreman`; no secret value
+is in Bicep, parameters or the pipeline.
+
+| Container Apps secret | Key Vault secret | Used as |
+|---|---|---|
+| `secret-key` | `foreman-secret-key` | `FOREMAN_SECRET_KEY` — the vault passphrase. Generate 32 random bytes once; **losing it loses every stored secret**, so purge protection stays on |
+| `mcp-token` | `foreman-mcp-token` | `FOREMAN_TOKEN` |
+| `mcp-view-token` | `foreman-mcp-view-token` | `FOREMAN_VIEW_TOKEN` |
+| `microsoft-provider-authentication-secret` | `foreman-entra-client-secret` | Easy Auth |
+| `github-token` (optional) | `foreman-github-token` | `FOREMAN_GITHUB_TOKEN`, only if the Copilot runtime is used |
+
+Container Apps picks up a new Key Vault version on its next secret refresh (about 30 minutes) or
+at once on a restart; rotate, then restart the revision.
+
+### 3.7 Backups and restore
+
+- **Job `foreman-backup`**, scheduled (`0 2 * * *` UTC), same image, mounts the same share,
+  command `npx tsx deploy/backup.ts`. It does
+  `VACUUM INTO '/data/backup/foreman-<stamp>.db'` (a consistent copy even while the app writes,
+  since SQLite takes a read transaction), uploads it to the `backups` container with the
+  identity, and deletes the local copy. Blob lifecycle keeps 30 days.
+- **Azure Files share snapshots** daily as a second layer (Azure Backup for file shares, or a
+  snapshot policy).
+- **Restore:** scale the app to 0 (`az containerapp update --min-replicas 0 --max-replicas 0`),
+  download the backup over `/data/foreman.db`, remove `foreman.lock`, scale back to 1. Practise
+  it once on the test environment and write the steps in `docs/azure-runbook.md`.
+
+### 3.8 Network
+
+- **Default (public):** environment without a VNet, external ingress. Sign-in protects the UI;
+  `/hooks/*` must be public for Jira Cloud webhooks anyway.
+- **Optional IP restriction:** ingress `ipSecurityRestrictions` allowing the company's egress
+  ranges plus [Atlassian's published IP ranges](https://ip-ranges.atlassian.com/) for the
+  webhook. Cheap extra defence; maintain the Atlassian list.
+- **Internal only:** a VNet-integrated environment with internal ingress and a private DNS
+  zone, if Foreman must not be on the internet. Then Jira Cloud cannot call the webhook and
+  Foreman falls back to polling (already supported). Needs a workload-profiles environment and
+  the network team.
+- **Outbound** goes to Jira, `api.powerplatform.com`, Dataverse (`*.crm*.dynamics.com`), Power
+  Automate flow URLs, `login.microsoftonline.com`, GitHub (Copilot). If the subscription forces
+  egress through a firewall, those hosts must be allowed.
+
+### 3.9 Code changes this needs (slice D)
+
+| Change | Where |
 |---|---|
-| `FOREMAN_HOST` / `FOREMAN_PORT` | `0.0.0.0` / `4517` (ingress target port) |
-| `FOREMAN_BASE_URL` | `https://foreman.<env>.azurecontainerapps.io` or the custom domain |
-| `FOREMAN_DATA_DIR` | `/data` (Azure Files) |
-| `FOREMAN_SECRET_KEY` | secret ref → Key Vault |
-| `FOREMAN_AUTH` | `easyauth` (new, §4.1) |
-| `FOREMAN_TOKEN` | secret ref → Key Vault: editor token for MCP clients |
-| `FOREMAN_VIEW_TOKEN` | secret ref → Key Vault: viewer token for MCP clients (new) |
-| `FOREMAN_SQLITE_JOURNAL` | `delete` (new, §5) |
-| `FOREMAN_WORK_DIR` | `/tmp/foreman` (new, optional): Copilot workspaces on local disk, not the share |
-| `FOREMAN_MOCKS` | `0` once real services are configured (new) |
+| `Dockerfile` (Node 22 bookworm-slim, `npm ci`, `npm run build`, non-root user, `CMD npm start` equivalent without the first-build step) and `.dockerignore` | root |
+| `GET /healthz` → `{ ok: true }` without touching the database; unauthenticated, noted in a comment | `apps/server/src/app.ts` |
+| `FOREMAN_SQLITE_JOURNAL` (`wal` default) | `main.ts` → `store.ts` |
+| `FOREMAN_WORK_DIR` for Copilot home and workspaces (default: under the data dir, as now) | `main.ts` → runtime-copilot |
+| `FOREMAN_MOCKS=0` skips registering `/mock/*` and refuses mock Jira as the configured site | `main.ts` → `app.ts` |
+| Single-instance lock file with heartbeat | `main.ts` (before `buildApp`) |
+| `deploy/backup.ts` | new |
+| Check the Copilot SDK's **linux-x64** native package installs from the lock file produced on Windows; if `npm ci` skips it, add it as an explicit optional dependency | `packages/runtime-copilot` |
+
+### 3.10 Deploy pipeline
+
+`.github/workflows/deploy-azure.yml`, run on push to `main` (test) and by hand with approval
+(prod, a GitHub environment with required reviewers):
+
+1. `npm ci`, `npm run typecheck`, `npm run build`, `npm test`.
+2. `azure/login` with **OIDC** (a federated credential on a deployment identity; no stored
+   Azure secret). That identity has Contributor on the resource group and AcrPush only.
+3. `az acr build` (or docker build + push) → `foreman:<sha>`.
+4. `az deployment group create -f deploy/azure/main.bicep -p <env>.bicepparam image=<sha>`.
+5. Wait for the revision to be healthy (`az containerapp revision show … --query properties.healthState`),
+   then curl `/healthz` through ingress.
+
+Rollback: re-run the workflow for an older sha.
+
+### 3.11 Cost (rough, to check in the Azure pricing calculator for your region)
+
+| Item | Approx. per month |
+|---|---|
+| Container app, 1 vCPU / 2 GiB always on (consumption; little of it qualifies as idle because of polling and SSE) | €60–80 |
+| Backup job, a minute a night | < €1 |
+| Azure Files 100 GiB quota, transaction-optimised, low use | €5–10 |
+| Blob backups, Key Vault, Container Registry Basic, Log Analytics (low volume) | €10–20 |
+| **Total** | **≈ €80–110** |
 
 ## 4. Authentication and authorisation in Foreman
 
@@ -183,21 +335,9 @@ role `Foreman.Approver` and a capability flag `approverAllowed`; the check in §
 naturally. Teams decisions are unchanged: they come from Foreman's own flow requests and are
 narrowed by `approvers`.
 
-## 5. Storage on Azure Files
+## 5. Storage
 
-- New `FOREMAN_SQLITE_JOURNAL` (`wal` default, `delete` in Azure) read in `main.ts`, passed to
-  the store, used in the `PRAGMA journal_mode` line in `store.ts`. WAL on SMB corrupts or fails
-  because it relies on shared memory.
-- Mount the share with `nobrl` in the volume's mount options if SQLite reports locking errors on
-  SMB (byte-range locks over SMB are the usual cause). Safe only because there is one process.
-- `vault.key` is not used when `FOREMAN_SECRET_KEY` is set; keep it that way in Azure.
-- Copilot workspaces and `copilot-home` are many small files; put them on local disk
-  (`FOREMAN_WORK_DIR`) so the share holds only the database. They are re-creatable.
-- **Backups:** a nightly Container Apps **job** (or the app itself, via a scheduled trigger)
-  runs `VACUUM INTO '/data/backup/foreman-<date>.db'`, then copies to blob storage with
-  lifecycle-managed retention. Restore = stop the app, replace the file, start.
-- Deploys restart the single replica; runs in progress follow the engine's existing restart
-  behaviour. Note the short downtime in the runbook.
+Covered in §3.5 (share, journal mode, lock file, workspaces) and §3.7 (backups).
 
 ## 6. The web UI
 
@@ -227,8 +367,8 @@ Each slice ends with `npm run typecheck`, `npm run build` and `npm test` passing
 | **A. Roles in core** | `Actor.canEdit`, `editorOnly` flag set on the capabilities in §4.3, `forbidden` code, check in `Registry.invoke`, `viewable` in `describe()`, `system.whoami` | Core test: a viewer actor can call every viewable capability and is refused every other one with `forbidden`; refused calls are audited |
 | **B. Principals in the server** | `auth.ts`, `FOREMAN_AUTH`, `FOREMAN_VIEW_TOKEN`, 403 mapping, actor from the principal for `/api/rpc` and `/mcp`, updated host check in `main.ts` | Server test: viewer token gets 200 on `work.list`, 403 on `agents.create`, over HTTP and MCP; a forged `X-MS-CLIENT-PRINCIPAL` is ignored unless `FOREMAN_AUTH=easyauth`; with it, roles map correctly and the audit actor is the person |
 | **C. View-only UI** | `whoami` context, badge, sign-out, `rpc()` net, per-page controls | Look at every page as a viewer against `npm run demo` with `FOREMAN_VIEW_TOKEN` |
-| **D. Container** | `Dockerfile`, `.dockerignore`, `FOREMAN_SQLITE_JOURNAL`, `FOREMAN_WORK_DIR`, `FOREMAN_MOCKS` | Build and run the image locally with a mounted folder; demo mode in the container |
-| **E. Azure** | `deploy/azure/*.bicep`, app registration steps, GitHub Actions deploy workflow, backup job, runbook in `docs/` | Deploy to a test resource group; sign in as viewer and editor; Jira webhook from outside reaches `/hooks/jira/…` |
+| **D. Container** | Everything in §3.9: `Dockerfile`, `/healthz`, `FOREMAN_SQLITE_JOURNAL`, `FOREMAN_WORK_DIR`, `FOREMAN_MOCKS`, the single-instance lock, `deploy/backup.ts`, linux-x64 Copilot binary | Build and run the image locally with a mounted folder; start a second container on the same folder and check it waits for the lock; demo mode in the container |
+| **E. Azure** | `deploy/azure/main.bicep` + `test`/`prod` parameter files, `entra.ps1`, `.github/workflows/deploy-azure.yml`, backup job, `docs/azure-runbook.md` | Deploy to `rg-foreman-test`; sign in as a viewer and as an editor; someone with no role is refused at sign-in; Jira webhook from outside reaches `/hooks/jira/…`; an MCP client connects with each token; a deploy restarts cleanly; a backup restores |
 
 Docs to update as slices land: root `AGENTS.md` (safety property 1, a new row for deployment),
 `apps/server/AGENTS.md` (Authentication, Actors, Environment), `README.md`.
@@ -244,12 +384,17 @@ Docs to update as slices land: root `AGENTS.md` (safety property 1, a new row fo
 5. Is a separate **Approver** role needed now, or are approvers always editors?
 6. Outbound: does the subscription force egress through a firewall that must allow Jira, the
    Power Platform API, Dataverse and Power Automate hosts?
+7. May the Container Apps environment use **managed identity for the Azure Files mount**
+   (preview), or must it use the storage account key?
+8. Which **region**, and is zone redundancy wanted (it needs a VNet environment)?
+9. Who may run the **prod deploy** (GitHub environment reviewers), and who holds the Entra
+   rights to create the app registration?
 
 ## 9. Not covered, and honesty notes
 
 - Nothing in this plan has been deployed. Easy Auth header shapes follow Microsoft's
   documentation and will be tested only with forged headers locally until a real deployment.
 - SQLite on Azure Files with a rollback journal is workable for one process with modest load;
-  it is not fast. If it is, the VM alternative (§2) or Postgres is the next step.
+  it is not fast. If that bites, a VM with a local disk or Postgres is the next step.
 - Horizontal scaling is not possible without moving the engine's scheduling and the event bus
   out of process. One replica is a deliberate limit, not an oversight.
