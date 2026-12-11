@@ -9,7 +9,10 @@ first.
 
 | File | Role |
 |---|---|
-| `src/main.ts` | Process entry: reads environment, builds the web app if it was never built (not under `npm run dev`), builds the server, starts the demo, listens |
+| `src/main.ts` | Process entry: reads environment, builds the web app if it was never built (not under `npm run dev`), takes the data folder's lock, builds the server, starts the demo and backups, listens |
+| `src/auth.ts` | `accessOf(req, options)`: who is calling and whether they may edit — no auth, bearer tokens (edit and view) or the platform's sign-in headers (`easyauth`) |
+| `src/lock.ts` | `acquireInstanceLock`: one Foreman per data folder, with heartbeat and takeover by a newer `FOREMAN_RELEASE` |
+| `src/backup.ts` | `backupNow` / `startBackups`: nightly `VACUUM INTO` copies, uploaded to blob storage with the managed identity |
 | `src/app.ts` | `buildApp(options)` — all routes. A fresh install starts empty; the Board's getting-started checklist takes it from there |
 | `src/mcp.ts` | `createMcpServer(backend)` — tools, resources and prompts from the registry |
 | `src/mcp-stdio.ts` | A stdio MCP server that forwards to a running Foreman over HTTP |
@@ -21,7 +24,8 @@ first.
 
 | Route | Purpose |
 |---|---|
-| `GET /api/capabilities` | `registry.describe()` — names, descriptions, JSON schemas |
+| `GET /healthz` | `{ ok: true }` for the hosting platform's probes. Unauthenticated; touches nothing |
+| `GET /api/capabilities` | `registry.describe()` — names, descriptions, JSON schemas, `viewable` |
 | `POST /api/rpc/:name` | Invoke a capability. Body is the input; answer is `{ result }` or `{ error, code }` |
 | `GET /api/stream` | Server-sent events: `run`, `event`, `approval`, `change` (ids only, never payloads) |
 | `POST /mcp` | MCP over Streamable HTTP, **stateless**: a new server per request. `GET`/`DELETE` answer 405 |
@@ -42,19 +46,34 @@ or a stand-in for an outside service (the mocks).
 
 ## Authentication
 
-- Default bind is `127.0.0.1`. `main.ts` refuses any other host unless `FOREMAN_TOKEN` is set.
-- With a token, `/api/*` and `/mcp` require `Authorization: Bearer <token>` (compared in
-  constant time by `safeEqual`).
+- Default bind is `127.0.0.1`. `main.ts` refuses any other host unless `FOREMAN_TOKEN` is set or
+  `FOREMAN_AUTH=easyauth`.
+- `/api/*` and `/mcp` go through `accessOf` (`auth.ts`) in the `onRequest` hook, which puts the
+  result on `req.access`. Modes (`FOREMAN_AUTH`):
+  - `none` (loopback, no token): everyone may edit.
+  - `token`: `Authorization: Bearer` must be `FOREMAN_TOKEN` (may edit) or `FOREMAN_VIEW_TOKEN`
+    (view only), compared in constant time by `safeEqual`.
+  - `easyauth`: Azure Container Apps' built-in sign-in sits in front, set to allow anonymous
+    requests. The person comes from `X-MS-CLIENT-PRINCIPAL` (base64 JSON claims) and
+    `X-MS-CLIENT-PRINCIPAL-NAME` / `-ID`; app role `Foreman.Editor` may edit, `Foreman.Viewer`
+    may look, neither is a 403. No person and no token is a 401 with `signIn`, the platform's
+    sign-in address, which the UI follows. Bearer tokens still work (MCP clients). These headers
+    are trusted only in this mode: never infer it.
+- What a viewer may do is decided by the registry, not here: the server only passes
+  `canEdit` on the actor. A refusal is `forbidden` → 403.
+- `/healthz` is unauthenticated and says nothing but "up".
 - `/hooks/*` is authenticated by the per-trigger secret in the path, also constant-time.
 - `/mock/*` is unauthenticated on purpose: it stands in for outside services. Do not put
-  anything real behind it.
+  anything real behind it. `FOREMAN_MOCKS=0` (the Azure deployment) answers 404 there.
 
 If you add a route, decide which of these it falls under and say so in a comment.
 
 ## Actors
 
 Each call is attributed for the audit log. `/api/rpc` is `user:local` unless the caller sends
-an `x-foreman-client` header (the stdio bridge does), in which case it is `mcp:<client>`.
+an `x-foreman-client` header (the stdio bridge does), in which case it is `mcp:<client>`. Behind
+the platform's sign-in it is the person: `user:<name> · <Entra object id>`. Every actor from a
+request carries `canEdit` from `req.access`.
 `/mcp` is always `mcp:<client>`, taken from `x-foreman-client` or the user agent. A button
 answered on a Teams card a Power Automate flow posted is decided as `teams:<name> · <Entra object id>`; Foreman takes it from the flow's response to its own request, so no route receives it.
 
@@ -90,7 +109,14 @@ the mock was exercised.
 | Variable | Default | Meaning |
 |---|---|---|
 | `FOREMAN_PORT`, `FOREMAN_HOST` | `4517`, `127.0.0.1` | Where to listen |
-| `FOREMAN_TOKEN` | unset | Bearer token for `/api` and `/mcp` |
+| `FOREMAN_TOKEN` | unset | Bearer token for `/api` and `/mcp` that may edit |
+| `FOREMAN_VIEW_TOKEN` | unset | Bearer token that may only look |
+| `FOREMAN_AUTH` | `token` with a token, else `none` | `none`, `token` or `easyauth` (above) |
+| `FOREMAN_MOCKS` | on | `0`: no `/mock/*` routes |
+| `FOREMAN_SQLITE_JOURNAL` | `wal` | `delete` on a network share |
+| `FOREMAN_WORK_DIR` | the data dir | Copilot home and workspaces |
+| `FOREMAN_RELEASE` | unset | Sortable deploy stamp for the lock's takeover |
+| `FOREMAN_BACKUP`, `FOREMAN_BACKUP_URL`, `FOREMAN_BACKUP_CLIENT_ID`, `FOREMAN_BACKUP_HOUR` | off | Nightly database copies (`backup.ts`) |
 | `FOREMAN_DATA_DIR` | `./data` | Database, `vault.key`, Copilot workspaces |
 | `FOREMAN_BASE_URL` | derived | Public address, used in links and webhook URLs |
 | `FOREMAN_SECRET_KEY` | unset | Passphrase for the vault instead of the key file |

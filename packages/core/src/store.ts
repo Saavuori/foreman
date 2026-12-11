@@ -174,9 +174,10 @@ const toRule = (r: Row): RoutingRule => ({
 export class Store {
     readonly db: DatabaseSync;
 
-    constructor(path: string) {
+    /** journal "delete" is for a database on a network share (Azure Files): WAL needs shared memory, which SMB does not provide. */
+    constructor(path: string, options: { journal?: "wal" | "delete" } = {}) {
         this.db = new DatabaseSync(path);
-        this.db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
+        this.db.exec(`PRAGMA journal_mode = ${options.journal === "delete" ? "DELETE" : "WAL"}; PRAGMA foreign_keys = ON;`);
         this.db.exec(SCHEMA);
     }
 

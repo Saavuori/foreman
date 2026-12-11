@@ -1,0 +1,88 @@
+# Build, test and deploy Foreman to Azure Container Apps. See docs/azure.md.
+# Run by hand: Actions → Deploy to Azure → Run workflow. Give the "prod" GitHub environment
+# required reviewers. Once test is set up, add `push: branches: [main]` under `on:` to deploy
+# every push to test.
+#
+# Each GitHub environment (test, prod) needs these variables, none of them secret:
+#   AZURE_CLIENT_ID        app registration with a federated credential for this repository and environment
+#   AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID
+#   AZURE_RESOURCE_GROUP   e.g. rg-foreman-test
+#   ACR_NAME               the registry's name (Bicep output registryName)
+name: Deploy to Azure
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Where to deploy
+        type: choice
+        options: [test, prod]
+        default: test
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy-${{ inputs.environment || 'test' }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+      - run: npm test
+
+  deploy:
+    needs: check
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment || 'test' }}
+    env:
+      ENVIRONMENT: ${{ inputs.environment || 'test' }}
+      RG: ${{ vars.AZURE_RESOURCE_GROUP }}
+      ACR: ${{ vars.ACR_NAME }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Build the image in the registry
+        run: az acr build --registry "$ACR" --image "foreman:${GITHUB_SHA}" .
+
+      - name: Deploy
+        run: |
+          # A newer release takes the data folder over from the running one (apps/server/src/lock.ts).
+          RELEASE=$(date -u +%Y%m%d%H%M%S)
+          az deployment group create \
+            --resource-group "$RG" \
+            --template-file deploy/azure/main.bicep \
+            --parameters "deploy/azure/${ENVIRONMENT}.bicepparam" \
+            --parameters imageTag="${GITHUB_SHA}" release="$RELEASE" deployApp=true \
+            --query properties.outputs.baseUrl.value -o tsv > base-url.txt
+          echo "Deployed release $RELEASE to $(cat base-url.txt)"
+
+      - name: Wait for the new revision
+        run: |
+          APP="foreman-${ENVIRONMENT}"
+          for i in $(seq 1 40); do
+            LATEST=$(az containerapp show -g "$RG" -n "$APP" --query properties.latestRevisionName -o tsv)
+            READY=$(az containerapp show -g "$RG" -n "$APP" --query properties.latestReadyRevisionName -o tsv)
+            if [ "$LATEST" = "$READY" ] && curl -sf "$(cat base-url.txt)/healthz" > /dev/null; then
+              echo "Revision $LATEST is serving."
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "Revision $LATEST did not become ready. Check its logs: az containerapp logs show -g $RG -n $APP --revision $LATEST"
+          exit 1

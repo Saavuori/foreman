@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 
 const TOKEN_KEY = "foreman.token";
 export const getToken = () => {
@@ -35,12 +35,29 @@ export const onUnauthorised = (fn: AuthListener) => (authListeners.add(fn), () =
 
 /** Call a capability. This is the only way the UI talks to the server, which keeps it at parity with MCP. */
 export async function rpc<T = any>(name: string, input: unknown = {}): Promise<T> {
-    const res = await fetch(`/api/rpc/${name}`, { method: "POST", headers: headers(), body: JSON.stringify(input) });
+    let res: Response;
+    try {
+        res = await fetch(`/api/rpc/${name}`, { method: "POST", headers: headers(), body: JSON.stringify(input) });
+    } catch {
+        throw new ApiError("Could not reach Foreman. Check the connection and reload the page.", 0);
+    }
     const body = await res.json().catch(() => ({}));
-    if (res.status === 401) authListeners.forEach((fn) => fn());
+    if (res.status === 401 && body.signIn && !getToken()) {
+        // Signed in by the hosting platform: go to its sign-in page and come back to this page.
+        location.href = `${body.signIn}?post_login_redirect_uri=${encodeURIComponent(location.pathname + location.hash)}`;
+    } else if (res.status === 401) authListeners.forEach((fn) => fn());
     if (!res.ok) throw new ApiError(body.error ?? `Request failed (${res.status})`, res.status);
     return body.result as T;
 }
+
+/** Who is using the UI and whether they may change things (`system.whoami`). Until it loads, controls show as for an editor; the server refuses anything a viewer may not do. */
+export interface Access {
+    name: string;
+    canEdit: boolean;
+    signOutUrl: string | null;
+}
+export const AccessContext = createContext<Access>({ name: "", canEdit: true, signOutUrl: null });
+export const useAccess = () => useContext(AccessContext);
 
 export async function getCapabilities(): Promise<any[]> {
     const res = await fetch("/api/capabilities", { headers: headers() });

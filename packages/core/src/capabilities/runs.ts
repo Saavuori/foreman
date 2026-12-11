@@ -72,8 +72,9 @@ export const runCapabilities = [
     defineCapability({
         name: "runs.wait",
         title: "Wait for run",
-        description: "Block until a run finishes or needs an approval, up to timeoutSeconds. Returns the run either way.",
+        description: "Block until a run finishes or needs an approval, up to timeoutSeconds. Returns the run either way. Editors only; a viewer reads runs.get instead.",
         readOnly: true,
+        editorOnly: true,
         input: z.object({ runId: z.string(), timeoutSeconds: z.number().int().min(1).max(300).default(60) }),
         handler: (ctx, { runId, timeoutSeconds }) => waitForRun(ctx, runId, timeoutSeconds),
     }),

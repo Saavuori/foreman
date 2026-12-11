@@ -1,7 +1,8 @@
 # Foreman phase 4 — Azure Container Apps, with sign-in and a view-only mode
 
-> Drafted 2026-12-11. Nothing here is built yet. Builds on the server and capability registry
-> (`apps/server/AGENTS.md`, `packages/core/src/registry.ts`).
+> Drafted 2026-12-11. Slices A–E are built; nothing has been deployed to a real subscription yet.
+> Where the build differs from the design below, §10 says so and wins. Operating guide:
+> [docs/azure.md](docs/azure.md).
 
 ## 1. Goal
 
@@ -398,3 +399,43 @@ Docs to update as slices land: root `AGENTS.md` (safety property 1, a new row fo
   it is not fast. If that bites, a VM with a local disk or Postgres is the next step.
 - Horizontal scaling is not possible without moving the engine's scheduling and the event bus
   out of process. One replica is a deliberate limit, not an oversight.
+
+## 10. Status (2026-12-11)
+
+All five slices are built. `npm run typecheck`, `npm run build` and `npm test` pass; the image
+builds and runs; `deploy/azure/main.bicep` compiles with the Bicep CLI (0.49) without warnings.
+
+| Slice | Built | Checked by |
+|---|---|---|
+| A. Roles in core | `Actor.canEdit`, `isViewer`, `editorOnly`, `forbidden`, the check in `Registry.invoke`, `viewable` in `describe()`, `system.whoami` | `core.test.ts` "view-only access": every non-viewable capability refused and audited; webhook secrets hidden |
+| B. Principals | `apps/server/src/auth.ts`, `FOREMAN_AUTH`, `FOREMAN_VIEW_TOKEN`, 403, person as actor, `/healthz`, `FOREMAN_MOCKS` | `server.test.ts`: view token over HTTP and MCP; forged headers ignored in token mode; `easyauth` roles, 401 with `signIn`, 403 without a role, audit names the person |
+| C. View-only UI | `useAccess`, "View only" badge, name and Sign out, `data-edit` / `data-settings`, sign-in redirect on 401 | Looked at as viewer and editor against `npm run demo` with `FOREMAN_AUTH=easyauth` and forged headers |
+| D. Container | `Dockerfile`, `.dockerignore`, `FOREMAN_SQLITE_JOURNAL`, `FOREMAN_WORK_DIR`, `lock.ts`, `backup.ts` | Two containers on one folder: an equal release waits, a newer one takes over in ~17 s and the old one stops; backups tested; Copilot's linux-x64 binary installs from the lock file |
+| E. Azure | `deploy/azure/main.bicep`, `test`/`prod.bicepparam`, `entra.ps1`, `.github/workflows/deploy-azure.yml`, `docs/azure.md` | Bicep compiles. **`entra.ps1` and the workflow have not been run** (no PowerShell, Azure CLI or tenant here) |
+
+**Where the build differs from the design above:**
+
+- **Sign-in allows anonymous requests (§3.3).** The platform signs people in and passes who they
+  are, but Foreman decides: `/api` and `/mcp` with neither a person nor a token get a 401 carrying
+  the sign-in address, which the UI follows. No `excludedPaths` (their wildcard matching is not
+  documented), and an expired session is a clean 401 instead of a redirect `fetch` cannot follow.
+  The static UI files are public; they hold no data.
+- **Deploys hand over, they do not wait (§3.2).** In single-revision mode the old revision stops
+  only after the new one is ready, so waiting for it would never end. Each deploy sets
+  `FOREMAN_RELEASE`; a newer release takes the lock over, the old process sees that on its next
+  heartbeat and exits, and the new one opens the database 15 s after taking over.
+- **Backups run inside Foreman (§3.7)**, not as a Container Apps job: with `nobrl`, another
+  process copying the file while Foreman writes could get a torn copy. `VACUUM INTO` on Foreman's
+  own connection, nightly, uploaded with the managed identity. No share snapshot policy in the
+  template; the share keeps deleted files 14 days.
+- **Azure Files is mounted with the storage account key**, not managed identity (preview); open
+  question 7 stands.
+- **Which read-only capabilities are editor-only (§4.3):** `jira.test`, `powerplatform.test`,
+  `runs.wait`. `connections.test` is not read-only, so it was already refused. Viewers may call
+  `secrets.list` (names only), `mockflows.list`, `mockteams.messages` and `audit.list`; open
+  questions 3 and 4 can still narrow that. `triggers.list` and `jira.webhook` stay viewable but
+  leave the secret out for viewers.
+- **The deploy workflow is manual** (workflow_dispatch) so it does not fail on pushes before Azure
+  is set up; docs/azure.md says how to add deploy-on-push for test.
+- **Viewers cannot mark notifications read**: `notify.mark_read` changes state. Acceptable for now.
+- **Mobile:** the nav footer with the "View only" badge is hidden on narrow screens, as it was.

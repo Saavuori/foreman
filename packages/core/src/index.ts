@@ -68,12 +68,16 @@ export interface ForemanOptions {
     secretKey?: string;
     /** Starts an MCP server and lists its tools, for the Test button on a connection. Given by the server. */
     probeMcp?: McpProbe;
+    /** SQLite journal mode; "delete" when the data folder is on a network share. Default "wal". */
+    sqliteJournal?: "wal" | "delete";
+    /** Where a person signs out, when the hosting platform signs people in (Azure Container Apps: `/.auth/logout`). */
+    signOutUrl?: string;
 }
 
 /** Wire the store, engine, trigger hub and capability registry together. */
 export function createForeman(options: ForemanOptions): Services & { start(): void; stop(): Promise<void> } {
     if (!options.memory) mkdirSync(options.dataDir, { recursive: true });
-    const store = new Store(options.memory ? ":memory:" : join(options.dataDir, "foreman.db"));
+    const store = new Store(options.memory ? ":memory:" : join(options.dataDir, "foreman.db"), { journal: options.sqliteJournal });
     const bus = new Bus();
     const runtimes: Record<string, RuntimeAdapter> = { simulated: new SimulatedRuntime(options.simulatedStepDelayMs) };
     for (const runtime of options.runtimes ?? []) runtimes[runtime.name] = runtime;
@@ -92,7 +96,7 @@ export function createForeman(options: ForemanOptions): Services & { start(): vo
     const batches = new BatchHub(store, bus, work, notify, { baseUrl: options.baseUrl });
     const registry = new Registry();
     registry.register(...agentCapabilities, ...runCapabilities, ...workCapabilities, ...notifyCapabilities, ...flowsCapabilities, ...vaultCapabilities, ...flowCapabilities, ...setupCapabilities, ...connectionCapabilities, ...powerPlatformCapabilities, ...toolsCapabilities, ...opsCapabilities);
-    const services: Services = { store, bus, engine, connections, triggers, work, mockJira, notify, vault, batches, flows, powerPlatform, runtimes, registry, info: { version: "0.1.0", dataDir: options.memory ? "memory (nothing is saved)" : options.dataDir, baseUrl: options.baseUrl, startedAt: new Date().toISOString() } };
+    const services: Services = { store, bus, engine, connections, triggers, work, mockJira, notify, vault, batches, flows, powerPlatform, runtimes, registry, info: { version: "0.1.0", dataDir: options.memory ? "memory (nothing is saved)" : options.dataDir, baseUrl: options.baseUrl, startedAt: new Date().toISOString(), signOutUrl: options.signOutUrl } };
     registry.bind(services);
     // An answer from Teams is decided by the same capability as a click in Foreman, audited as the Teams user.
     flows.setDecider((approvalId, approve, reason, actor) => registry.invoke("approvals.decide", { approvalId, decision: approve ? "approve" : "deny", reason }, actor));

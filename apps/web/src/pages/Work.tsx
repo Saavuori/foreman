@@ -76,10 +76,10 @@ function Card({ item, onOpen }: { item: any; onOpen: () => void }) {
                 <div className="wcard-ask">
                     <span className="mono">{item.pendingApproval.summary}</span>
                     <div className="row" style={{ gap: 6 }}>
-                        <button className="btn sm hivis" disabled={busy} onClick={() => decide("approve")}>
+                        <button data-edit className="btn sm hivis" disabled={busy} onClick={() => decide("approve")}>
                             Approve
                         </button>
-                        <button className="btn sm" disabled={busy} onClick={() => decide("deny")}>
+                        <button data-edit className="btn sm" disabled={busy} onClick={() => decide("deny")}>
                             Deny
                         </button>
                     </div>
@@ -159,33 +159,33 @@ function Drawer({ itemId, agents, onClose }: { itemId: string; agents: any[]; on
                                         </option>
                                     ))}
                                 </select>
-                                <button className="btn" disabled={busy || !agentId || active || (agentId === item.agentId && item.state === "queued")} onClick={() => run(() => rpc("work.assign", { itemId: item.id, agentId }), "Assigned and queued")}>
+                                <button data-edit className="btn" disabled={busy || !agentId || active || (agentId === item.agentId && item.state === "queued")} onClick={() => run(() => rpc("work.assign", { itemId: item.id, agentId }), "Assigned and queued")}>
                                     {item.agentId && agentId === item.agentId ? "Queue" : "Assign"}
                                 </button>
                             </div>
                             <div className="row wrap" style={{ gap: 6 }}>
                                 {item.state === "review" || item.state === "failed" ? (
-                                    <button className="btn primary sm" disabled={busy} onClick={() => act("work.complete", {}, "Marked as done")}>
+                                    <button data-edit className="btn primary sm" disabled={busy} onClick={() => act("work.complete", {}, "Marked as done")}>
                                         {item.state === "review" ? "Accept as done" : "Mark as done"}
                                     </button>
                                 ) : null}
                                 {item.agentId && item.state !== "queued" ? (
-                                    <button className="btn sm" disabled={busy} onClick={() => act("work.retry", {}, active ? "Stopped and queued again" : "Queued again")}>
+                                    <button data-edit className="btn sm" disabled={busy} onClick={() => act("work.retry", {}, active ? "Stopped and queued again" : "Queued again")}>
                                         {active ? "Stop and retry" : "Retry"}
                                     </button>
                                 ) : null}
                                 {item.state === "queued" ? (
                                     <>
-                                        <button className="btn sm" disabled={busy} onClick={() => act("work.rank", { position: "top" }, "Moved to the top")}>
+                                        <button data-edit className="btn sm" disabled={busy} onClick={() => act("work.rank", { position: "top" }, "Moved to the top")}>
                                             Move to top
                                         </button>
-                                        <button className="btn sm" disabled={busy} onClick={() => act("work.hold", { held: !item.held }, item.held ? "Released" : "Held")}>
+                                        <button data-edit className="btn sm" disabled={busy} onClick={() => act("work.hold", { held: !item.held }, item.held ? "Released" : "Held")}>
                                             {item.held ? "Release" : "Hold"}
                                         </button>
                                     </>
                                 ) : null}
                                 {item.state !== "skipped" && item.state !== "done" ? (
-                                    <button className="btn sm ghost danger" disabled={busy} onClick={() => act("work.skip", {}, "Skipped")}>
+                                    <button data-edit className="btn sm ghost danger" disabled={busy} onClick={() => act("work.skip", {}, "Skipped")}>
                                         Skip
                                     </button>
                                 ) : null}
@@ -317,10 +317,10 @@ function Setup({ agents, jira }: { agents: any[]; jira: any }) {
                                             {!r.enabled ? <span className="tag">off</span> : null}
                                         </div>
                                     </div>
-                                    <button className="btn sm" disabled={busy} onClick={() => run(() => rpc("routing.update", { ruleId: r.id, enabled: !r.enabled }))}>
+                                    <button data-edit className="btn sm" disabled={busy} onClick={() => run(() => rpc("routing.update", { ruleId: r.id, enabled: !r.enabled }))}>
                                         {r.enabled ? "Turn off" : "Turn on"}
                                     </button>
-                                    <button className="btn sm ghost danger" disabled={busy} onClick={() => confirm(`Delete rule “${r.name}”?`) && run(() => rpc("routing.delete", { ruleId: r.id }), "Rule deleted")}>
+                                    <button data-edit className="btn sm ghost danger" disabled={busy} onClick={() => confirm(`Delete rule “${r.name}”?`) && run(() => rpc("routing.delete", { ruleId: r.id }), "Rule deleted")}>
                                         Delete
                                     </button>
                                 </div>
@@ -329,7 +329,7 @@ function Setup({ agents, jira }: { agents: any[]; jira: any }) {
                             <Empty title="No rules yet">Without a rule every ticket waits in the inbox for you to assign it.</Empty>
                         )}
                     </div>
-                    <form className="form-section" style={{ borderTop: "1px solid var(--line)" }} onSubmit={addRule}>
+                    <form data-edit className="form-section" style={{ borderTop: "1px solid var(--line)" }} onSubmit={addRule}>
                         <h3>Add a rule</h3>
                         <div className="cols" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))" }}>
                             <Field label="Rule name">
@@ -379,7 +379,7 @@ function Setup({ agents, jira }: { agents: any[]; jira: any }) {
                             </span>
                             <span className="hint">{jira.lastPoll ? `Last check ${relTime(jira.lastPoll.at)}: ${jira.lastPoll.detail}` : "Not checked yet."}</span>
                             <div className="row">
-                                <button type="button" className={`btn ${jira.enabled ? "" : "hivis"}`} disabled={busy} onClick={() => run(() => rpc("jira.configure", { enabled: !jira.enabled }), jira.enabled ? "Intake paused" : "Intake on")}>
+                                <button data-edit type="button" className={`btn ${jira.enabled ? "" : "hivis"}`} disabled={busy} onClick={() => run(() => rpc("jira.configure", { enabled: !jira.enabled }), jira.enabled ? "Intake paused" : "Intake on")}>
                                     {jira.enabled ? "Pause intake" : "Turn intake on"}
                                 </button>
                                 <a className="btn" href="#/tools/jira">
@@ -435,10 +435,10 @@ export function Work({ itemId, batchId, view: initialView }: { itemId?: string; 
                     <p>Tickets taken from Jira, from arrival to done. Each card is a ticket; each attempt at it is a run.</p>
                 </div>
                 <Segmented label="View" value={view} onChange={setView} options={[{ value: "board", label: "Board" }, { value: "queue", label: "Queue" }, { value: "timeline", label: "Timeline" }, { value: "flow", label: "Flow" }, { value: "batches", label: "Batches" }, { value: "setup", label: "Routing" }]} />
-                <button className="btn" disabled={busy} onClick={() => run(() => rpc("work.sync"), "Checked Jira")}>
+                <button data-edit className="btn" disabled={busy} onClick={() => run(() => rpc("work.sync"), "Checked Jira")}>
                     Check Jira now
                 </button>
-                <button className="btn primary" onClick={() => setAdding(true)}>
+                <button data-edit className="btn primary" onClick={() => setAdding(true)}>
                     Add tickets
                 </button>
             </header>
@@ -448,7 +448,7 @@ export function Work({ itemId, batchId, view: initialView }: { itemId?: string; 
                     <div className="grow">
                         <b>Intake is off.</b> Foreman is not checking Jira{jira.data.usingMock ? " (the built-in mock)" : ""} for new tickets. You can still add tickets by key.
                     </div>
-                    <button className="btn sm" disabled={busy} onClick={() => run(() => rpc("jira.configure", { enabled: true }), "Intake on")}>
+                    <button data-edit className="btn sm" disabled={busy} onClick={() => run(() => rpc("jira.configure", { enabled: true }), "Intake on")}>
                         Turn intake on
                     </button>
                 </div>
@@ -577,11 +577,11 @@ export function Work({ itemId, batchId, view: initialView }: { itemId?: string; 
                                             <td onClick={(e) => e.stopPropagation()}>
                                                 <div className="row" style={{ gap: 6, justifyContent: "flex-end" }}>
                                                     {item.held ? <span className="tag">held</span> : null}
-                                                    <button className="btn sm" disabled={busy || i === 0} onClick={() => run(() => rpc("work.rank", { itemId: item.id, position: "top" }))}>
+                                                    <button data-edit className="btn sm" disabled={busy || i === 0} onClick={() => run(() => rpc("work.rank", { itemId: item.id, position: "top" }))}>
                                                         To top
                                                     </button>
                                                     {item.state === "queued" ? (
-                                                        <button className="btn sm" disabled={busy} onClick={() => run(() => rpc("work.hold", { itemId: item.id, held: !item.held }))}>
+                                                        <button data-edit className="btn sm" disabled={busy} onClick={() => run(() => rpc("work.hold", { itemId: item.id, held: !item.held }))}>
                                                             {item.held ? "Release" : "Hold"}
                                                         </button>
                                                     ) : null}

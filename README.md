@@ -269,11 +269,25 @@ the server, the web UI and the Copilot adapter.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `FOREMAN_PORT` / `FOREMAN_HOST` | `4517` / `127.0.0.1` | Where to listen. A non-loopback host requires a token |
-| `FOREMAN_TOKEN` | unset | Bearer token for the API and MCP |
+| `FOREMAN_PORT` / `FOREMAN_HOST` | `4517` / `127.0.0.1` | Where to listen. A non-loopback host requires a token or `FOREMAN_AUTH=easyauth` |
+| `FOREMAN_TOKEN` | unset | Bearer token for the API and MCP. It may change things |
+| `FOREMAN_VIEW_TOKEN` | unset | A second bearer token that may only look (view-only mode) |
+| `FOREMAN_AUTH` | `token` if a token is set, else `none` | `easyauth`: people sign in through Azure Container Apps' built-in sign-in, and their Entra app role `Foreman.Editor` or `Foreman.Viewer` decides what they may do. Only behind that platform |
 | `FOREMAN_DATA_DIR` | `./data` | Database and workspaces |
+| `FOREMAN_WORK_DIR` | the data folder | Where the Copilot runtime keeps its workspaces, when the data folder is on a network share |
+| `FOREMAN_SQLITE_JOURNAL` | `wal` | `delete` when the data folder is on a network share (Azure Files) |
 | `FOREMAN_SECRET_KEY` | unset | Passphrase for the secrets vault, instead of the `vault.key` file |
 | `FOREMAN_GITHUB_TOKEN` | unset | Token for the Copilot runtime instead of the signed-in user |
+| `FOREMAN_MOCKS` | on | `0` switches off the practice Jira, Teams, Power Automate and Power Platform routes. Jira must then be a real site |
+| `FOREMAN_BACKUP` / `FOREMAN_BACKUP_URL` | off | `1`: a nightly copy of the database in the data folder. A blob container address: uploaded there with the managed identity (`FOREMAN_BACKUP_CLIENT_ID`), at `FOREMAN_BACKUP_HOUR` UTC (2) |
+| `FOREMAN_RELEASE` | unset | Sortable deploy stamp. A newer release takes the data folder over from a running Foreman; set by the Azure deploy |
+
+## Running in Azure
+
+Foreman runs on Azure Container Apps with Microsoft Entra sign-in and two roles: **viewers** see
+everything and change nothing, **editors** do everything. Setup, deploys, backups and restore:
+[docs/azure.md](docs/azure.md). Locally, `FOREMAN_VIEW_TOKEN` gives the same view-only mode to
+whoever uses that token.
 
 ## Test
 

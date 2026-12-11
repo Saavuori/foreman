@@ -94,7 +94,7 @@ export function Secrets() {
                                                         >
                                                             Replace
                                                         </button>
-                                                        <button className="btn sm ghost danger" disabled={busy} onClick={() => remove(s)}>
+                                                        <button data-edit className="btn sm ghost danger" disabled={busy} onClick={() => remove(s)}>
                                                             Delete
                                                         </button>
                                                     </div>
@@ -112,7 +112,7 @@ export function Secrets() {
                 </div>
 
                 <div className="stack">
-                    <form className="card" onSubmit={save}>
+                    <form data-edit className="card" onSubmit={save}>
                         <div className="card-head">
                             <h3>{replacing ? "Replace a secret" : "Store a secret"}</h3>
                         </div>

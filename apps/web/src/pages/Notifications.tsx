@@ -71,7 +71,7 @@ function Inbox() {
                     {inbox.data ? `${inbox.data.unread} unread` : ""}
                 </span>
                 <span className="grow" />
-                <button className="btn sm" disabled={busy || !inbox.data?.unread} onClick={() => run(() => rpc("notify.mark_read"), "All marked as read")}>
+                <button data-edit className="btn sm" disabled={busy || !inbox.data?.unread} onClick={() => run(() => rpc("notify.mark_read"), "All marked as read")}>
                     Mark all as read
                 </button>
             </div>
@@ -114,7 +114,7 @@ function TeamsPreview({ channels }: { channels: any[] }) {
                 <Empty title="No Teams preview channel">
                     Add a “Teams preview” channel and a rule that sends to it, or a Power Automate channel with a practice flow. Cards then appear here exactly as Teams would receive them.
                     <br />
-                    <button className="btn primary" disabled={busy} onClick={() => run(async () => rpc("notifyrules.create", { name: "Everything", channelId: (await rpc<any>("channels.create", { name: "Teams preview", kind: "mock_teams" })).id }), "Preview channel added")}>
+                    <button data-edit className="btn primary" disabled={busy} onClick={() => run(async () => rpc("notifyrules.create", { name: "Everything", channelId: (await rpc<any>("channels.create", { name: "Teams preview", kind: "mock_teams" })).id }), "Preview channel added")}>
                         Add a preview channel
                     </button>
                 </Empty>
@@ -149,7 +149,7 @@ function TeamsPreview({ channels }: { channels: any[] }) {
                         <input className="input" style={{ width: 150 }} value={actingAs} onChange={(e) => setActingAs(e.target.value)} aria-label="Teams user answering the cards" />
                     </label>
                 ) : null}
-                <button className="btn sm" disabled={busy || !messages.data?.length} onClick={() => run(() => rpc("mockteams.clear", { channelId: channelId || undefined }), "Cleared")}>
+                <button data-edit className="btn sm" disabled={busy || !messages.data?.length} onClick={() => run(() => rpc("mockteams.clear", { channelId: channelId || undefined }), "Cleared")}>
                     Clear
                 </button>
             </header>
@@ -208,7 +208,7 @@ export function FlowSetup({ flows }: { flows: any }) {
                 <span className="hint">
                     Foreman reaches Teams by calling Power Automate flows; nothing in Microsoft 365 calls Foreman. On a Power Automate channel, approvals and questions arrive with Approve, Deny or an answer box. The flow waits for a person and hands the answer back when Foreman next checks, and the decision is recorded under that person's name.
                 </span>
-                <form className="stack" onSubmit={save}>
+                <form data-settings className="stack" onSubmit={save}>
                     <Field label="Who may decide from Teams" hint="Entra object ids, one per line. Empty lets anyone who can see the card decide.">
                         <textarea className="input code" rows={2} value={form.approvers} onChange={(e) => setForm({ ...form, approvers: e.target.value })} />
                     </Field>
@@ -262,6 +262,7 @@ function ChannelAddress({ channel: c }: { channel: any }) {
     const [url, setUrl] = useState("");
     return (
         <form
+            data-edit
             className="row"
             style={{ gap: 6, marginTop: 6 }}
             onSubmit={(e) => {
@@ -328,13 +329,13 @@ function Setup({ channels, agents, settings, flows }: { channels: any[]; agents:
                                         </div>
                                         {c.kind !== "mock_teams" && /^No address/.test(c.address) ? <ChannelAddress channel={c} /> : null}
                                     </div>
-                                    <button className="btn sm" disabled={busy} onClick={() => run(async () => { const d = await rpc<any>("channels.test", { channelId: c.id }); if (d.status !== "sent") throw new Error(`Test not delivered: ${d.error}`); }, "Test message delivered")}>
+                                    <button data-edit className="btn sm" disabled={busy} onClick={() => run(async () => { const d = await rpc<any>("channels.test", { channelId: c.id }); if (d.status !== "sent") throw new Error(`Test not delivered: ${d.error}`); }, "Test message delivered")}>
                                         Send test
                                     </button>
-                                    <button className="btn sm" disabled={busy} onClick={() => run(() => rpc("channels.update", { channelId: c.id, enabled: !c.enabled }))}>
+                                    <button data-edit className="btn sm" disabled={busy} onClick={() => run(() => rpc("channels.update", { channelId: c.id, enabled: !c.enabled }))}>
                                         {c.enabled ? "Turn off" : "Turn on"}
                                     </button>
-                                    <button className="btn sm ghost danger" disabled={busy} onClick={() => confirm(`Delete channel “${c.name}” and its rules?`) && run(() => rpc("channels.delete", { channelId: c.id }), "Channel deleted")}>
+                                    <button data-edit className="btn sm ghost danger" disabled={busy} onClick={() => confirm(`Delete channel “${c.name}” and its rules?`) && run(() => rpc("channels.delete", { channelId: c.id }), "Channel deleted")}>
                                         Delete
                                     </button>
                                 </div>
@@ -343,7 +344,7 @@ function Setup({ channels, agents, settings, flows }: { channels: any[]; agents:
                             <Empty title="No channels yet">Notifications still reach the inbox. Add a channel to send them to Teams.</Empty>
                         )}
                     </div>
-                    <form className="form-section" style={{ borderTop: "1px solid var(--line)" }} onSubmit={addChannel}>
+                    <form data-edit className="form-section" style={{ borderTop: "1px solid var(--line)" }} onSubmit={addChannel}>
                         <h3>Add a channel</h3>
                         <Segmented label="Channel kind" value={channel.kind} onChange={(kind) => setChannel({ ...channel, kind, webhookUrl: "", practice: false })} options={[{ value: "teams_flow", label: "Teams (Power Automate)" }, { value: "teams", label: "Teams webhook" }, { value: "mock_teams", label: "Teams preview" }, { value: "webhook", label: "Webhook" }]} />
                         <Field label="Name">
@@ -404,6 +405,7 @@ function Setup({ channels, agents, settings, flows }: { channels: any[]; agents:
                     </div>
                     {form ? (
                         <form
+                            data-settings
                             className="card-body stack"
                             onSubmit={(e) => {
                                 e.preventDefault();
@@ -436,7 +438,7 @@ function Setup({ channels, agents, settings, flows }: { channels: any[]; agents:
                                 <button className="btn primary" disabled={busy}>
                                     Save
                                 </button>
-                                <button type="button" className="btn" disabled={busy} onClick={() => run(() => rpc("notify.send_digest"), "Digest sent")}>
+                                <button data-edit type="button" className="btn" disabled={busy} onClick={() => run(() => rpc("notify.send_digest"), "Digest sent")}>
                                     Send digest now
                                 </button>
                                 {settings?.nextDigestAt ? <span className="hint">Next digest {relTime(settings.nextDigestAt)}.</span> : null}
@@ -476,10 +478,10 @@ function Setup({ channels, agents, settings, flows }: { channels: any[]; agents:
                                         {!r.enabled ? <span className="tag">off</span> : null}
                                     </div>
                                 </div>
-                                <button className="btn sm" disabled={busy} onClick={() => run(() => rpc("notifyrules.update", { ruleId: r.id, enabled: !r.enabled }))}>
+                                <button data-edit className="btn sm" disabled={busy} onClick={() => run(() => rpc("notifyrules.update", { ruleId: r.id, enabled: !r.enabled }))}>
                                     {r.enabled ? "Turn off" : "Turn on"}
                                 </button>
-                                <button className="btn sm ghost danger" disabled={busy} onClick={() => confirm(`Delete rule “${r.name}”?`) && run(() => rpc("notifyrules.delete", { ruleId: r.id }), "Rule deleted")}>
+                                <button data-edit className="btn sm ghost danger" disabled={busy} onClick={() => confirm(`Delete rule “${r.name}”?`) && run(() => rpc("notifyrules.delete", { ruleId: r.id }), "Rule deleted")}>
                                     Delete
                                 </button>
                             </div>
@@ -488,7 +490,7 @@ function Setup({ channels, agents, settings, flows }: { channels: any[]; agents:
                         <Empty title="No rules yet">A channel receives nothing until a rule points at it.</Empty>
                     )}
                 </div>
-                <form className="form-section" style={{ borderTop: "1px solid var(--line)" }} onSubmit={addRule}>
+                <form data-edit className="form-section" style={{ borderTop: "1px solid var(--line)" }} onSubmit={addRule}>
                     <h3>Add a rule</h3>
                     <div className="cols" style={{ gridTemplateColumns: "1fr 1fr" }}>
                         <Field label="Rule name">

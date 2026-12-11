@@ -27,8 +27,9 @@ defineCapability({
     name: "work.hold",                    // dotted; the MCP tool is work_hold
     title: "Hold or release",             // short, shown in the UI's capability console
     description: "A held item keeps its place in the queue but is not started until released.",
-    readOnly: false,                      // true → not audited, MCP readOnlyHint
+    readOnly: false,                      // true → not audited, MCP readOnlyHint, viewers may call it
     destructive: false,                   // true → MCP destructiveHint
+    editorOnly: false,                    // true → read-only, but still not for viewers
     input: z.object({ itemId: z.string(), held: z.boolean().default(true) }),
     handler: (ctx, input, raw) => { … },  // may be async; return plain JSON
 })
@@ -51,7 +52,9 @@ defineCapability({
 4. Set `readOnly: true` if it changes nothing. Read-only calls are not audited, so be strict:
    anything that writes, sends or starts something is not read-only.
 5. Set `destructive: true` for deletes and for anything that cannot be undone.
-6. Add a test that calls it through the registry (`core.test.ts`) or over HTTP
+6. Decide what a **viewer** gets (see below): a read-only capability is open to viewers unless it
+   is `editorOnly`, and anything it returns that is a credential must be left out for them.
+7. Add a test that calls it through the registry (`core.test.ts`) or over HTTP
    (`server.test.ts`).
 
 No other registration is needed. The MCP tool, the HTTP route and the UI's capability console
@@ -66,6 +69,7 @@ Throw `CapabilityError(message, code)`. The code decides the HTTP status:
 | `not_found` | 404 | The thing named by an id does not exist |
 | `invalid_input` | 400 | Input that parses but makes no sense |
 | `conflict` | 409 | Valid request, wrong state ("An attempt is still running") |
+| `forbidden` | 403 | Raised by the registry for a viewer; capabilities do not throw it themselves |
 | `failed` (default) | 500 | An outside system failed (Jira unreachable) |
 
 Hubs throw plain `Error`s. Wrap calls so they do not surface as 500s — see `guard()` in
@@ -113,3 +117,17 @@ themselves). The entities are `agents`, `triggers`, `audit`, `work`, `notify`, `
 
 Capabilities return ids, but people want names. Follow the existing `present()` helpers: add
 `agentName` next to `agentId`, and so on, rather than making the caller do a second lookup.
+
+## Viewers and editors
+
+An actor with `canEdit: false` is a **viewer**: a person with the `Foreman.Viewer` role, or a
+caller using `FOREMAN_VIEW_TOKEN`. `Registry.invoke` lets a viewer call a capability only if it is
+`readOnly` and not `editorOnly` (`viewable` in `describe()`), before the input is even parsed, and
+audits every refusal. This is the only place the rule lives; the UI merely hides controls.
+
+- Mark a read-only capability `editorOnly` when it reaches an outside service with Foreman's
+  credentials (`jira.test`, `powerplatform.test`) or holds a request open (`runs.wait`).
+- A read-only capability that returns a credential keeps working for viewers but leaves the
+  credential out: `isViewer(ctx.actor)` (see `triggers.list`, whose webhook secret and address
+  are blank for a viewer, and `jira.webhook`, whose `url` is null).
+- `system.whoami` tells a caller who it is taken to be and whether it may edit.

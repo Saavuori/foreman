@@ -36,10 +36,10 @@ export function ApprovalTicket({ approval }: { approval: any }) {
                     </a>
                 </div>
             </div>
-            <button className="btn hivis" disabled={busy} onClick={() => decide("approve")}>
+            <button data-edit className="btn hivis" disabled={busy} onClick={() => decide("approve")}>
                 Approve
             </button>
-            <button className="btn" disabled={busy} onClick={() => decide("deny")}>
+            <button data-edit className="btn" disabled={busy} onClick={() => decide("deny")}>
                 Deny
             </button>
         </div>
@@ -107,7 +107,7 @@ export function Home() {
                     <p>What needs you, what is on shift, and how the last day went.</p>
                 </div>
                 <ShowGetStarted />
-                <a className="btn primary" href="#/agents/new">
+                <a data-edit className="btn primary" href="#/agents/new">
                     New agent
                 </a>
             </header>

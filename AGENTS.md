@@ -20,10 +20,12 @@ Read this file first, then the guide for the part you are changing:
 | HTTP server, MCP endpoint, mock Jira/Teams routes, demo mode | [apps/server/AGENTS.md](apps/server/AGENTS.md) |
 | The web UI | [apps/web/AGENTS.md](apps/web/AGENTS.md) |
 | The Town page (3D view of agents at work) | [packages/town/AGENTS.md](packages/town/AGENTS.md) |
+| Sign-in, viewers and editors, the container, Azure deployment | [docs/azure.md](docs/azure.md), [apps/server/AGENTS.md](apps/server/AGENTS.md) (Authentication) |
 
 `README.md` is the user-facing description. `PLAN.md` and `PLAN-2-work-queue.md` are the
 design and build order; all of plan 2 (slices A–F) is built. `PLAN-3-power-platform.md` is the
-Power Platform design; its status section says what is built.
+Power Platform design; its status section says what is built. `PLAN-4-azure-auth.md` is the Azure
+and view-only design; its status section says what is built.
 
 ## Layout
 
@@ -35,6 +37,7 @@ packages/runtime-copilot  Adapter that runs agents on the GitHub Copilot SDK
 packages/town             The Town page's 3D view (Three.js) and the Foreman → town translator
 apps/server               Fastify: /api/rpc, /api/stream (SSE), /mcp, /hooks, /mock/*, static UI
 apps/web                  React 19 + Vite UI, hand-written CSS
+deploy/azure               Bicep template, parameters and the Entra setup script for Azure Container Apps
 spike/                    Throwaway SDK experiments. Not part of the app; do not build on it
 data/                     Runtime data (SQLite, vault.key, workspaces). Git-ignored
 ```
@@ -95,7 +98,9 @@ test asserts the MCP tool list equals the capability list.
 
 These are deliberate. Do not weaken one as a side effect of another change.
 
-1. The server binds to `127.0.0.1` and refuses any other host unless `FOREMAN_TOKEN` is set.
+1. The server binds to `127.0.0.1` and refuses any other host unless `FOREMAN_TOKEN` is set or
+   `FOREMAN_AUTH=easyauth` (only behind Azure Container Apps' sign-in, which alone can set the
+   `X-MS-CLIENT-PRINCIPAL` headers Foreman then trusts).
 2. Secret values are write-only: no capability returns one, the audit log redacts them, and run
    traces are scrubbed. See [secrets.md](packages/core/docs/secrets.md).
 3. Ticket and webhook content is data, never instructions: it reaches the agent inside a prompt
@@ -104,7 +109,10 @@ These are deliberate. Do not weaken one as a side effect of another change.
    agent to act must call `authorize` too. A runtime's own built-in tools that skip the check
    are switched off (the Copilot CLI's GitHub MCP server is — see the runtime's guide).
 5. Writing to Jira by Foreman itself is off until a person turns it on.
-6. Every non-read-only capability call is written to the audit log with its actor. A decision
+6. Every non-read-only capability call is written to the audit log with its actor. A
+   view-only caller (`actor.canEdit === false`) may call only viewable capabilities (read-only and
+   not `editorOnly`); `Registry.invoke` refuses the rest and audits the refusal. Do not move this
+   check into a transport or the UI. A decision
    made from a Teams card goes through `approvals.decide` as the actor `teams:<name> · <object id>`.
 7. Nothing outside calls Foreman to decide anything. Teams is reached only through Power
    Automate flows that Foreman calls; a decision from Teams is accepted only from the response to

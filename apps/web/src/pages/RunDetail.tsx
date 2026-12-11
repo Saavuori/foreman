@@ -47,7 +47,7 @@ export function RunDetail({ runId }: { runId: string }) {
                     </div>
                 </div>
                 {active ? (
-                    <button className="btn danger" disabled={busy} onClick={() => act(() => rpc("runs.cancel", { runId }), "Cancelled")}>
+                    <button data-edit className="btn danger" disabled={busy} onClick={() => act(() => rpc("runs.cancel", { runId }), "Cancelled")}>
                         Cancel run
                     </button>
                 ) : (
@@ -55,7 +55,7 @@ export function RunDetail({ runId }: { runId: string }) {
                         <button className="btn" disabled={busy} onClick={async () => setDiagnosis(await act(() => rpc("runs.explain_failure", { runId })))}>
                             Explain
                         </button>
-                        <button className="btn primary" disabled={busy} onClick={replay}>
+                        <button data-edit className="btn primary" disabled={busy} onClick={replay}>
                             Replay
                         </button>
                     </>

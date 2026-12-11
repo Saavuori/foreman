@@ -1,14 +1,16 @@
 import { z } from "zod";
-import { CapabilityError, defineCapability, type Ctx } from "../registry.ts";
+import { CapabilityError, defineCapability, isViewer, type Ctx } from "../registry.ts";
 import { TriggerConfig, type Trigger } from "../schemas.ts";
 import { validateCron } from "../triggers.ts";
 import { MOCK_SCENARIOS } from "../mock.ts";
 import { requireAgent } from "./agents.ts";
 
+// The webhook secret is the credential for the trigger, so a view-only caller sees neither it nor the address.
 const present = (ctx: Ctx, t: Trigger) => ({
     ...t,
+    secret: isViewer(ctx.actor) ? "" : t.secret,
     nextRunAt: ctx.triggers.nextRun(t.id),
-    webhookUrl: t.config.kind === "webhook" ? `${ctx.info.baseUrl}/hooks/${t.id}/${t.secret}` : null,
+    webhookUrl: t.config.kind === "webhook" && !isViewer(ctx.actor) ? `${ctx.info.baseUrl}/hooks/${t.id}/${t.secret}` : null,
 });
 
 function checkConfig(config: TriggerConfig) {
@@ -24,7 +26,7 @@ export const opsCapabilities = [
     defineCapability({
         name: "triggers.list",
         title: "List triggers",
-        description: "List triggers, optionally for one agent. Includes the next scheduled fire time and the webhook URL.",
+        description: "List triggers, optionally for one agent. Includes the next scheduled fire time and the webhook URL (null for a view-only caller).",
         readOnly: true,
         input: z.object({ agentId: z.string().optional() }),
         handler: (ctx, { agentId }) => ctx.store.listTriggers(agentId).map((t) => present(ctx, t)),
@@ -152,6 +154,14 @@ export const opsCapabilities = [
         readOnly: true,
         input: z.object({ limit: z.number().int().min(1).max(500).default(100) }),
         handler: (ctx, { limit }) => ctx.store.listAudit(limit),
+    }),
+    defineCapability({
+        name: "system.whoami",
+        title: "Who am I",
+        description: "Who Foreman takes the caller to be (as written in the audit log) and whether they may change things. canEdit false means view-only: only capabilities marked viewable can be called. signOutUrl is set when people sign in through the hosting platform.",
+        readOnly: true,
+        input: z.object({}),
+        handler: (ctx) => ({ actor: `${ctx.actor.kind}:${ctx.actor.id}`, kind: ctx.actor.kind, name: ctx.actor.id.split(" · ")[0], canEdit: !isViewer(ctx.actor), signOutUrl: ctx.info.signOutUrl ?? null }),
     }),
     defineCapability({
         name: "system.info",

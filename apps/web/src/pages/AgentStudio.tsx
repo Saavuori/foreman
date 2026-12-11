@@ -50,7 +50,7 @@ export function NewAgent() {
                     <p>Start from a ready-made agent or from nothing. Everything can be changed afterwards: instructions, tools and guardrails.</p>
                 </div>
             </header>
-            <form className="card form-section" onSubmit={create}>
+            <form data-edit className="card form-section" onSubmit={create}>
                 <div className="field">
                     <span className="label">Start from</span>
                     <div className="choice-grid templates">
@@ -203,19 +203,19 @@ export function AgentStudio({ agentId }: { agentId: string }) {
                     <div className="eyebrow" style={{ marginBottom: 8 }}>
                         <a href="#/agents">Agents</a> / <span className="mono">{agent.id}</span>
                     </div>
-                    <input className="input" style={{ font: "600 30px/1.1 var(--display)", letterSpacing: "0.02em", textTransform: "uppercase", border: 0, background: "transparent", padding: 0, minHeight: 0 }} value={name} onChange={(e) => setName(e.target.value)} aria-label="Agent name" />
-                    <input className="input" style={{ border: 0, background: "transparent", padding: 0, minHeight: 0, color: "var(--ink-3)", marginTop: 4 }} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Add a one-line description" aria-label="Agent description" />
+                    <input data-settings className="input" style={{ font: "600 30px/1.1 var(--display)", letterSpacing: "0.02em", textTransform: "uppercase", border: 0, background: "transparent", padding: 0, minHeight: 0 }} value={name} onChange={(e) => setName(e.target.value)} aria-label="Agent name" />
+                    <input data-settings className="input" style={{ border: 0, background: "transparent", padding: 0, minHeight: 0, color: "var(--ink-3)", marginTop: 4 }} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Add a one-line description" aria-label="Agent description" />
                 </div>
                 <span className="tag">active revision {saved.number}</span>
                 {agent.archived ? <span className="tag hivis">archived</span> : null}
-                <button className="btn ghost danger" disabled={busy} onClick={() => act(() => rpc("agents.archive", { agentId, archived: !agent.archived }), agent.archived ? "Restored" : "Archived")}>
+                <button data-edit className="btn ghost danger" disabled={busy} onClick={() => act(() => rpc("agents.archive", { agentId, archived: !agent.archived }), agent.archived ? "Restored" : "Archived")}>
                     {agent.archived ? "Restore" : "Archive"}
                 </button>
             </header>
 
             <div className="studio">
                 <div>
-                    <div className="card">
+                    <div data-settings className="card">
                         <section className="form-section">
                             <h3>Instructions</h3>
                             <Field label="What this agent does and how" hint="Added to the runtime's system prompt. Say what done looks like and what it must never do.">
@@ -453,7 +453,7 @@ export function AgentStudio({ agentId }: { agentId: string }) {
                     </div>
 
                     {dirty ? (
-                        <div className="savebar">
+                        <div data-edit className="savebar">
                             <span style={{ fontWeight: 600, whiteSpace: "nowrap" }}>{specDirty ? `Unsaved changes → revision ${(revisions.data?.[0]?.number ?? saved.number) + (draft?.json === specJson ? 0 : 1)}` : "Unsaved changes"}</span>
                             <input className="input grow" value={note} onChange={(e) => setNote(e.target.value)} placeholder="What changed? (optional)" aria-label="Revision note" />
                             <button className="btn ghost" onClick={discard}>
@@ -491,20 +491,20 @@ function TestBench({ agentId, dirty, revisionForTest, archived }: { agentId: str
     };
     const status = timeline.data?.run.status;
     return (
-        <div className="card">
+        <div data-edit className="card">
             <div className="card-head">
                 <h3>Test bench</h3>
                 <span className="grow" />
                 {status ? <Lamp status={status} /> : null}
             </div>
-            <form className="card-body stack" onSubmit={start}>
+            <form data-edit className="card-body stack" onSubmit={start}>
                 <textarea className="input" rows={3} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="Give the agent a task, as a trigger would…" aria-label="Test prompt" />
                 <div className="row">
                     <button className="btn primary" disabled={busy || !prompt.trim() || archived}>
                         {dirty ? "Run with unsaved changes" : "Run"}
                     </button>
                     {prompt.trim() ? null : (
-                        <button type="button" className="btn ghost sm" disabled={busy} onClick={() => act(async () => setPrompt((await rpc<any>("agents.example_task", { agentId })).prompt))}>
+                        <button data-edit type="button" className="btn ghost sm" disabled={busy} onClick={() => act(async () => setPrompt((await rpc<any>("agents.example_task", { agentId })).prompt))}>
                             Use an example task
                         </button>
                     )}
@@ -548,7 +548,7 @@ function Triggers({ agentId, triggers }: { agentId: string; triggers: any[] }) {
             <div className="card-head">
                 <h3>Triggers</h3>
                 <span className="grow" />
-                <button className="btn sm" onClick={() => setAdding(!adding)}>
+                <button data-edit className="btn sm" onClick={() => setAdding(!adding)}>
                     {adding ? "Cancel" : "Add trigger"}
                 </button>
             </div>
@@ -598,14 +598,14 @@ function Triggers({ agentId, triggers }: { agentId: string; triggers: any[] }) {
                                 {t.lastFiredAt ? ` · last fired ${relTime(t.lastFiredAt)}` : " · never fired"}
                             </div>
                             <div className="row wrap" style={{ gap: 6 }}>
-                                <button className="btn sm" disabled={busy} onClick={() => act(() => rpc("triggers.fire", { triggerId: t.id }), "Fired with a test payload")}>
+                                <button data-edit className="btn sm" disabled={busy} onClick={() => act(() => rpc("triggers.fire", { triggerId: t.id }), "Fired with a test payload")}>
                                     Fire now
                                 </button>
-                                <button className="btn sm" disabled={busy} onClick={() => act(() => rpc("triggers.update", { triggerId: t.id, enabled: !t.enabled }))}>
+                                <button data-edit className="btn sm" disabled={busy} onClick={() => act(() => rpc("triggers.update", { triggerId: t.id, enabled: !t.enabled }))}>
                                     {t.enabled ? "Pause" : "Resume"}
                                 </button>
                                 {t.webhookUrl ? <CopyButton text={t.webhookUrl} label="Copy URL" /> : null}
-                                <button className="btn sm ghost danger" disabled={busy} onClick={() => confirm(`Delete trigger “${t.name}”?`) && act(() => rpc("triggers.delete", { triggerId: t.id }), "Trigger deleted")}>
+                                <button data-edit className="btn sm ghost danger" disabled={busy} onClick={() => confirm(`Delete trigger “${t.name}”?`) && act(() => rpc("triggers.delete", { triggerId: t.id }), "Trigger deleted")}>
                                     Delete
                                 </button>
                             </div>
@@ -647,7 +647,7 @@ function Revisions({ revisions, activeId }: { revisions: any[]; activeId: string
                                     <button className="btn sm ghost" disabled={busy} onClick={() => compare(r.id)}>
                                         {diff?.id === r.id ? "Hide" : "Compare"}
                                     </button>
-                                    <button className="btn sm" disabled={busy} onClick={() => act(() => rpc("revisions.activate", { revisionId: r.id }), `Revision ${r.number} is now active`)}>
+                                    <button data-edit className="btn sm" disabled={busy} onClick={() => act(() => rpc("revisions.activate", { revisionId: r.id }), `Revision ${r.number} is now active`)}>
                                         Make active
                                     </button>
                                 </>

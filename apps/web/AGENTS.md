@@ -60,6 +60,20 @@ await run(() => rpc("work.hold", { itemId, held: true }), "Held");     // write,
 Types from `@foreman/core` may be imported **as types only**; most pages use `any` for
 capability results.
 
+## Viewers
+
+`App.tsx` loads `system.whoami` into `AccessContext`; `useAccess()` gives `{ name, canEdit,
+signOutUrl }`. A viewer's shell has the class `view-only`, and two attributes do the rest:
+
+- `data-edit` on a control that changes something (a button, an add form, the save bar): hidden
+  for viewers.
+- `data-settings` on a settings form or a toggle that shows state: stays visible but cannot be
+  clicked, and its submit buttons are hidden.
+
+Put one of them on every new control that calls a non-read-only capability. The server refuses
+the call anyway (a toast says "You have view-only access…"), so a missed one is untidy, not unsafe.
+Behind the platform's sign-in a 401 carries `signIn`, and `rpc` sends the browser there.
+
 ## Routing
 
 Hash-based. `useRoute()` returns the path segments; `go("/work/wrk_1")` navigates. `Page` in

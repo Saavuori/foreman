@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
-import { getCapabilities, go, onUnauthorised, setToken, useLive, useRoute, useRpc } from "./api.ts";
+import { AccessContext, getCapabilities, go, onUnauthorised, setToken, useLive, useRoute, useRpc, type Access } from "./api.ts";
 import { AgentStudio, NewAgent } from "./pages/AgentStudio.tsx";
 import { Connect } from "./pages/Connect.tsx";
 import { Home } from "./pages/Home.tsx";
@@ -182,6 +182,8 @@ export function App() {
     const live = useLive();
     const pending = useRpc<any[]>("approvals.list", { status: "pending" }, ["approval"]);
     const inbox = useRpc<any>("notify.inbox", { unreadOnly: true, limit: 1 }, ["notify"]);
+    const whoami = useRpc<Access>("system.whoami");
+    const access: Access = whoami.data ?? { name: "", canEdit: true, signOutUrl: null };
     const [palette, setPalette] = useState(false);
     const [locked, setLocked] = useState(false);
 
@@ -195,8 +197,9 @@ export function App() {
     }, []);
 
     return (
+        <AccessContext.Provider value={access}>
         <ToastProvider>
-            <div className="shell">
+            <div className={access.canEdit ? "shell" : "shell view-only"}>
                 <nav className="nav" aria-label="Main">
                     <a className="brand" href="#/" style={{ padding: undefined }}>
                         <i className="brand-mark" aria-hidden>
@@ -212,6 +215,27 @@ export function App() {
                         </a>
                     ))}
                     <div className="nav-foot">
+                        {!access.canEdit || access.signOutUrl ? (
+                            <div className="whoami">
+                                {access.signOutUrl ? (
+                                    <span className="truncate" title={access.name}>
+                                        {access.name}
+                                    </span>
+                                ) : null}
+                                <div className="row" style={{ gap: 8 }}>
+                                    {!access.canEdit ? (
+                                        <span className="tag" title="You can see everything but not change it. Ask a Foreman editor for changes.">
+                                            View only
+                                        </span>
+                                    ) : null}
+                                    {access.signOutUrl ? (
+                                        <a className="signout" href={access.signOutUrl}>
+                                            Sign out
+                                        </a>
+                                    ) : null}
+                                </div>
+                            </div>
+                        ) : null}
                         <button className="palette-hint" onClick={() => setPalette(true)}>
                             <span>Jump to…</span>
                             <span className="kbd">Ctrl K</span>
@@ -228,5 +252,6 @@ export function App() {
             {palette ? <Palette onClose={() => setPalette(false)} /> : null}
             {locked ? <TokenPrompt /> : null}
         </ToastProvider>
+        </AccessContext.Provider>
     );
 }
