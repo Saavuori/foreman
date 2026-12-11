@@ -1,4 +1,3 @@
-import { timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -6,35 +5,68 @@ import fastifyStatic from "@fastify/static";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
 import { CapabilityError, createForeman, mockModelReply, plainText, type Actor, type ForemanOptions } from "@foreman/core";
+import { accessOf, safeEqual, type Access, type AuthMode } from "./auth.ts";
 import { createMcpServer } from "./mcp.ts";
 import { probeMcp } from "./probe.ts";
 
 export interface AppOptions extends ForemanOptions {
-    /** When set, the API and MCP endpoints require `Authorization: Bearer <token>`. */
+    /** When set, the API and MCP endpoints require `Authorization: Bearer <token>`. This token may edit. */
     token?: string;
+    /** A second bearer token that may only look. */
+    viewToken?: string;
+    /** How callers are identified; see `auth.ts`. Defaults to `token` when a token is set, else `none`. */
+    auth?: AuthMode;
+    /** Serve the mock Jira, Teams, Power Automate, Power Platform and model routes. Default true. */
+    mocks?: boolean;
     logger?: boolean;
 }
 
-const safeEqual = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
-const STATUS: Record<string, number> = { not_found: 404, invalid_input: 400, conflict: 409, failed: 500 };
+declare module "fastify" {
+    interface FastifyRequest {
+        access?: Access & { ok: true };
+    }
+}
+
+const STATUS: Record<string, number> = { not_found: 404, invalid_input: 400, conflict: 409, forbidden: 403, failed: 500 };
 
 export async function buildApp(options: AppOptions): Promise<{ app: FastifyInstance; foreman: ReturnType<typeof createForeman> }> {
-    const foreman = createForeman({ probeMcp, ...options });
+    const auth: AuthMode = options.auth ?? (options.token || options.viewToken ? "token" : "none");
+    const foreman = createForeman({ probeMcp, ...options, signOutUrl: options.signOutUrl ?? (auth === "easyauth" ? "/.auth/logout" : undefined) });
     const { registry, bus, store, triggers } = foreman;
     const app = Fastify({ logger: options.logger ?? false, bodyLimit: 5 * 1024 * 1024 });
 
-    const authorised = (req: FastifyRequest) => !options.token || safeEqual(req.headers.authorization ?? "", `Bearer ${options.token}`);
+    app.decorateRequest("access", undefined);
     app.addHook("onRequest", async (req, reply) => {
         const guarded = req.url.startsWith("/api/") || req.url.startsWith("/mcp");
-        if (guarded && !authorised(req)) return reply.code(401).send({ error: "Missing or invalid bearer token" });
+        if (!guarded) return;
+        const access = accessOf(req, { mode: auth, token: options.token, viewToken: options.viewToken });
+        if (!access.ok) return reply.code(access.status).send({ error: access.error, code: access.status === 403 ? "forbidden" : "unauthorised", signIn: access.signIn });
+        req.access = access;
     });
+    // A signed-in person is audited by name and Entra object id; names change, the id does not.
+    const personActor = (req: FastifyRequest): Actor | undefined => {
+        const person = req.access?.person;
+        return person && { kind: "user", id: person.objectId ? `${person.name} · ${person.objectId}` : person.name, canEdit: req.access!.canEdit };
+    };
+
+    // The practice services answer anyone who can reach them, so a real deployment can switch them off.
+    // Foreman then needs a real Jira: with no site configured it reads the mock over HTTP.
+    if (options.mocks === false) {
+        app.addHook("onRequest", async (req, reply) => {
+            if (req.url.startsWith("/mock/")) return reply.code(404).send({ error: "The practice services are switched off on this server (FOREMAN_MOCKS=0)" });
+        });
+    }
+
+    // ── Health: for the hosting platform's probes. Unauthenticated; says nothing beyond "up". ──
+    app.get("/healthz", async () => ({ ok: true }));
 
     // ── API: a thin projection of the capability registry ─────────────────
     app.get("/api/capabilities", async () => registry.describe());
     app.post<{ Params: { name: string } }>("/api/rpc/:name", async (req, reply) => {
         // The stdio MCP bridge identifies itself so its calls are audited as MCP, not as the UI.
         const bridge = req.headers["x-foreman-client"];
-        const actor: Actor = bridge ? { kind: "mcp", id: String(bridge).slice(0, 60) } : { kind: "user", id: "local" };
+        const canEdit = req.access?.canEdit ?? true;
+        const actor: Actor = bridge ? { kind: "mcp", id: String(bridge).slice(0, 60), canEdit } : (personActor(req) ?? { kind: "user", id: "local", canEdit });
         try {
             return { result: await registry.invoke(req.params.name, req.body, actor) };
         } catch (e) {
@@ -181,7 +213,7 @@ ${f.comment.comments.map((c) => `<div style="border-left:3px solid #d5dbe1;paddi
     // ── MCP over Streamable HTTP (stateless: one server per request) ──────
     app.post("/mcp", async (req, reply) => {
         const client = String(req.headers["x-foreman-client"] ?? req.headers["user-agent"] ?? "client").slice(0, 60);
-        const actor: Actor = { kind: "mcp", id: client };
+        const actor: Actor = { kind: "mcp", id: client, canEdit: req.access?.canEdit ?? true };
         const server = createMcpServer({ describe: async () => registry.describe(), invoke: (name, input) => registry.invoke(name, input, actor) });
         const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
         reply.hijack();

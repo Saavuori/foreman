@@ -62,8 +62,9 @@ export const powerPlatformCapabilities = [
     defineCapability({
         name: "powerplatform.test",
         title: "Test the Power Platform connection",
-        description: "Sign in as the reader and the operator identity and list one environment with each. Changes nothing. Use it after setting the tenant, client ids or secrets.",
+        description: "Sign in as the reader and the operator identity and list one environment with each. Changes nothing. Use it after setting the tenant, client ids or secrets. Editors only, since it signs in with Foreman's credentials.",
         readOnly: true,
+        editorOnly: true,
         input: z.object({}),
         handler: (ctx) => ctx.powerPlatform.test(),
     }),

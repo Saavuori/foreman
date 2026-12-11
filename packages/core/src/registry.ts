@@ -19,8 +19,12 @@ export interface Actor {
     /** `teams`: a person who answered a Teams card a flow posted; the id is their name and Entra object id. */
     kind: "user" | "mcp" | "trigger" | "system" | "teams";
     id: string;
+    /** False for a view-only person or token: only viewable capabilities may be called. Absent means may edit (Foreman's own callers). */
+    canEdit?: boolean;
 }
 export const actorLabel = (a: Actor) => `${a.kind}:${a.id}`;
+/** A view-only caller. Capabilities use it to leave out what a viewer must not see, such as a webhook address. */
+export const isViewer = (a: Actor) => a.canEdit === false;
 
 export interface BusEvents {
     run: [run: Run];
@@ -55,7 +59,8 @@ export interface Services {
     powerPlatform: PowerPlatformHub;
     runtimes: Record<string, RuntimeAdapter>;
     registry: Registry;
-    info: { version: string; dataDir: string; baseUrl: string; startedAt: string };
+    /** signOutUrl: where a person signs out, when sign-in is done by the hosting platform. */
+    info: { version: string; dataDir: string; baseUrl: string; startedAt: string; signOutUrl?: string };
 }
 export interface Ctx extends Services {
     actor: Actor;
@@ -71,6 +76,8 @@ export interface Capability<I extends ZodType = ZodType, O = unknown> {
     readOnly?: boolean;
     /** True when the call deletes or irreversibly changes something. */
     destructive?: boolean;
+    /** Read-only, but still not for view-only callers: it reaches an outside service with Foreman's credentials, or holds a request open. */
+    editorOnly?: boolean;
     /** `raw` is the caller's input before defaults were applied — needed for patch semantics. */
     handler: (ctx: Ctx, input: z.output<I>, raw: any) => Promise<O> | O;
 }
@@ -82,7 +89,7 @@ export function defineCapability<I extends ZodType, O>(cap: Capability<I, O>): C
 export class CapabilityError extends Error {
     constructor(
         message: string,
-        readonly code: "not_found" | "invalid_input" | "conflict" | "failed" = "failed",
+        readonly code: "not_found" | "invalid_input" | "conflict" | "forbidden" | "failed" = "failed",
     ) {
         super(message);
     }
@@ -96,6 +103,8 @@ export interface CapabilityDescriptor {
     description: string;
     readOnly: boolean;
     destructive: boolean;
+    /** May a view-only caller use it. */
+    viewable: boolean;
     inputSchema: Record<string, unknown>;
 }
 
@@ -132,6 +141,7 @@ export class Registry {
             description: c.description,
             readOnly: !!c.readOnly,
             destructive: !!c.destructive,
+            viewable: viewable(c),
             inputSchema: z.toJSONSchema(c.input, { io: "input", unrepresentable: "any" }) as Record<string, unknown>,
         }));
     }
@@ -139,6 +149,14 @@ export class Registry {
     async invoke(name: string, rawInput: unknown, actor: Actor): Promise<unknown> {
         const cap = this.get(name);
         if (!cap) throw new CapabilityError(`Unknown capability "${name}"`, "not_found");
+        // The one place view-only access is enforced, so the UI, the API and MCP cannot drift apart.
+        // Checked before the input, so a refusal does not depend on what was sent.
+        if (isViewer(actor) && !viewable(cap)) {
+            const error = `You have view-only access, so you cannot ${cap.title.charAt(0).toLowerCase()}${cap.title.slice(1)}. Ask a Foreman editor to do it.`;
+            this.services.store.audit({ actor: actorLabel(actor), capability: cap.name, input: redact(rawInput ?? {}), ok: false, error });
+            this.services.bus.emit("change", "audit");
+            throw new CapabilityError(error, "forbidden");
+        }
         const parsed = cap.input.safeParse(rawInput ?? {});
         if (!parsed.success) {
             throw new CapabilityError(`Invalid input for ${cap.name}: ${z.prettifyError(parsed.error)}`, "invalid_input");
@@ -168,6 +186,8 @@ export class Registry {
         }
     }
 }
+
+const viewable = (c: Capability<any, any>) => !!c.readOnly && !c.editorOnly;
 
 export const toolName = (capabilityName: string) => capabilityName.replace(/\./g, "_");
 

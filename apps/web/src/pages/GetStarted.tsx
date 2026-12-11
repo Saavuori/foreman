@@ -25,7 +25,7 @@ export function GetStarted() {
     const basicsDone = s.next === null;
 
     return (
-        <section className="card get-started" aria-label="Get started">
+        <section data-edit className="card get-started" aria-label="Get started">
             <div className="card-head">
                 <h3>{basicsDone ? "The basics are set up" : "Get started"}</h3>
                 <span className="eyebrow">
@@ -37,7 +37,7 @@ export function GetStarted() {
                     ))}
                 </div>
                 <span className="grow" />
-                <button className="btn ghost sm" disabled={busy} onClick={() => run(() => rpc("setup.hide", { hidden: true }))}>
+                <button data-edit className="btn ghost sm" disabled={busy} onClick={() => run(() => rpc("setup.hide", { hidden: true }))}>
                     Hide
                 </button>
             </div>
@@ -60,14 +60,14 @@ export function GetStarted() {
                 {s.samples ? (
                     <>
                         <span className="grow">Sample data is loaded: {s.samples.agents} sample agents with routing rules for the practice Jira. It does not count towards the steps above.</span>
-                        <button className="btn sm" disabled={busy} onClick={() => run(() => rpc("samples.remove"), "Sample data removed")}>
+                        <button data-edit className="btn sm" disabled={busy} onClick={() => run(() => rpc("samples.remove"), "Sample data removed")}>
                             Remove sample data
                         </button>
                     </>
                 ) : (
                     <>
                         <span className="grow">Want to look around first? Load sample agents and tickets from the practice Jira. You can remove them again in one click.</span>
-                        <button className="btn sm" disabled={busy} onClick={() => run(() => rpc("samples.load"), "Sample data loaded")}>
+                        <button data-edit className="btn sm" disabled={busy} onClick={() => run(() => rpc("samples.load"), "Sample data loaded")}>
                             Load sample data
                         </button>
                     </>
@@ -102,7 +102,7 @@ export function ShowGetStarted() {
     const { busy, run } = useAction();
     if (!status.data?.hidden) return null;
     return (
-        <button className="btn ghost" disabled={busy} onClick={() => run(() => rpc("setup.hide", { hidden: false }))}>
+        <button data-edit className="btn ghost" disabled={busy} onClick={() => run(() => rpc("setup.hide", { hidden: false }))}>
             Getting started
         </button>
     );

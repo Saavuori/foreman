@@ -1,13 +1,18 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { mkdtempSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { hostname } from "node:os";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CopilotRuntime } from "@foreman/runtime-copilot";
 import { buildApp } from "./app.ts";
+import { acquireInstanceLock } from "./lock.ts";
+import { backupNow } from "./backup.ts";
+import { DatabaseSync } from "node:sqlite";
 
 const TOKEN = "test-token";
+const VIEW_TOKEN = "view-token";
 let base: string;
 let close: () => Promise<void>;
 let mcp: Client;
@@ -24,7 +29,7 @@ const tool = async (name: string, args: Record<string, unknown> = {}) => {
 };
 
 beforeAll(async () => {
-    const built = await buildApp({ dataDir: "", baseUrl: "http://test", memory: true, simulatedStepDelayMs: 0, token: TOKEN, notifyRetryDelaysMs: [5, 5], flowPollMs: [20, 60], runtimes: [new CopilotRuntime({ dataDir: mkdtempSync(join(tmpdir(), "foreman-test-")) })] });
+    const built = await buildApp({ dataDir: "", baseUrl: "http://test", memory: true, simulatedStepDelayMs: 0, token: TOKEN, viewToken: VIEW_TOKEN, notifyRetryDelaysMs: [5, 5], flowPollMs: [20, 60], runtimes: [new CopilotRuntime({ dataDir: mkdtempSync(join(tmpdir(), "foreman-test-")) })] });
     const { app } = built;
     foreman = built.foreman;
     foreman.start();
@@ -852,5 +857,148 @@ describe("Power Platform over HTTP", () => {
 
         await call("powerplatform.configure", { apiUrl: "", loginUrl: "", tenantId: "", reader: { clientId: "", secretName: "" }, operator: { clientId: "", secretName: "" } });
         expect((await call("powerplatform.settings")).usingPracticeTenant).toBe(true);
+    });
+});
+
+describe("view-only access", () => {
+    it("lets the view token look but not change anything, over HTTP and MCP", async () => {
+        expect((await rpc("work.list", {}, VIEW_TOKEN)).status).toBe(200);
+        const refused = await rpc("agents.create", { name: "Not allowed" }, VIEW_TOKEN);
+        expect(refused.status).toBe(403);
+        expect(refused.body).toMatchObject({ code: "forbidden" });
+        expect(refused.body.error).toMatch(/view-only access/);
+        expect((await rpc("system.whoami", {}, VIEW_TOKEN)).body.result).toMatchObject({ actor: "user:local", canEdit: false });
+        expect((await rpc("system.whoami")).body.result.canEdit).toBe(true);
+
+        const viewer = new Client({ name: "viewer", version: "1.0.0" });
+        await viewer.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${VIEW_TOKEN}`, "x-foreman-client": "viewer" } } }));
+        const { tools } = await viewer.listTools();
+        expect(tools.length).toBe((await mcp.listTools()).tools.length);
+        const denied = (await viewer.callTool({ name: "agents_create", arguments: { name: "Nope" } })) as any;
+        expect(denied.isError).toBe(true);
+        expect(denied.content[0].text).toMatch(/view-only access/);
+        const listed = (await viewer.callTool({ name: "agents_list", arguments: {} })) as any;
+        expect(listed.isError).toBeFalsy();
+        await viewer.close();
+
+        const audit = (await rpc("audit.list", { limit: 50 })).body.result as any[];
+        expect(audit.find((a) => a.actor === "mcp:viewer" && a.capability === "agents.create")?.ok).toBe(false);
+    });
+
+    it("ignores sign-in headers unless the server is behind the platform's sign-in", async () => {
+        const forged = Buffer.from(JSON.stringify({ claims: [{ typ: "roles", val: "Foreman.Editor" }] })).toString("base64");
+        const res = await fetch(`${base}/api/rpc/agents.list`, { method: "POST", headers: { "content-type": "application/json", "x-ms-client-principal": forged, "x-ms-client-principal-name": "mallory" }, body: "{}" });
+        expect(res.status).toBe(401);
+    });
+
+    it("answers the health probe without a token", async () => {
+        const res = await fetch(`${base}/healthz`);
+        expect(res.status).toBe(200);
+        expect(await res.json()).toEqual({ ok: true });
+    });
+});
+
+describe("sign-in by the hosting platform (easyauth)", () => {
+    const EDITOR = "Foreman.Editor";
+    let host: string;
+    let stop: () => Promise<void>;
+    const principal = (name: string, roles: string[]) =>
+        Buffer.from(JSON.stringify({ auth_typ: "aad", name_typ: "name", role_typ: "roles", claims: [{ typ: "preferred_username", val: name }, ...roles.map((val) => ({ typ: "roles", val }))] })).toString("base64");
+    const as = async (name: string, roles: string[] | undefined, capability: string, input: unknown = {}) => {
+        const headers: Record<string, string> = { "content-type": "application/json" };
+        if (roles) Object.assign(headers, { "x-ms-client-principal": principal(name, roles), "x-ms-client-principal-name": name, "x-ms-client-principal-id": `oid-${name}` });
+        const res = await fetch(`${host}/api/rpc/${capability}`, { method: "POST", headers, body: JSON.stringify(input) });
+        return { status: res.status, body: (await res.json()) as any };
+    };
+
+    beforeAll(async () => {
+        const built = await buildApp({ dataDir: "", baseUrl: "http://signed-in", memory: true, simulatedStepDelayMs: 0, auth: "easyauth", token: "mcp-edit", mocks: false });
+        await built.app.listen({ host: "127.0.0.1", port: 0 });
+        host = `http://127.0.0.1:${(built.app.server.address() as { port: number }).port}`;
+        stop = async () => {
+            await built.app.close();
+            await built.foreman.stop();
+        };
+    });
+    afterAll(() => stop());
+
+    it("maps Entra app roles to edit and view, and audits the person", async () => {
+        const anonymous = await as("nobody", undefined, "agents.list");
+        expect(anonymous.status).toBe(401);
+        expect(anonymous.body.signIn).toBe("/.auth/login/aad");
+        const roleless = await as("rita@contoso.com", [], "agents.list");
+        expect(roleless.status).toBe(403);
+        expect(roleless.body.error).toMatch(/no Foreman role/);
+
+        const created = await as("ed@contoso.com", [EDITOR], "agents.create", { name: "By Ed" });
+        expect(created.status).toBe(200);
+        expect((await as("vi@contoso.com", ["Foreman.Viewer"], "agents.create", { name: "By Vi" })).status).toBe(403);
+        expect((await as("vi@contoso.com", ["Foreman.Viewer"], "agents.list")).body.result.map((a: any) => a.name)).toEqual(["By Ed"]);
+
+        const me = (await as("vi@contoso.com", ["Foreman.Viewer"], "system.whoami")).body.result;
+        expect(me).toMatchObject({ name: "vi@contoso.com", canEdit: false, signOutUrl: "/.auth/logout", actor: "user:vi@contoso.com · oid-vi@contoso.com" });
+        const audit = (await as("ed@contoso.com", [EDITOR], "audit.list")).body.result as any[];
+        expect(audit.find((a) => a.capability === "agents.create" && a.ok)?.actor).toBe("user:ed@contoso.com · oid-ed@contoso.com");
+    });
+
+    it("still accepts the bearer token for MCP clients, and serves no mocks when they are off", async () => {
+        const res = await fetch(`${host}/api/rpc/agents.list`, { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer mcp-edit" }, body: "{}" });
+        expect(res.status).toBe(200);
+        expect((await fetch(`${host}/mock/jira/rest/api/3/myself`)).status).toBe(404);
+    });
+});
+
+describe("one Foreman per data folder", () => {
+    it("waits while another Foreman holds the folder and takes over a lock left by a dead process", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "foreman-lock-"));
+        const quiet = () => {};
+        const first = await acquireInstanceLock(dir, quiet, quiet);
+        let second: Awaited<ReturnType<typeof acquireInstanceLock>> | undefined;
+        const pending = acquireInstanceLock(dir, quiet, quiet).then((l) => (second = l));
+        await new Promise((r) => setTimeout(r, 300));
+        expect(second).toBeUndefined();
+        first.release();
+        await pending;
+        expect(second).toBeDefined();
+        second!.release();
+        expect(existsSync(join(dir, "foreman.lock"))).toBe(false);
+
+        writeFileSync(join(dir, "foreman.lock"), JSON.stringify({ id: "gone", host: hostname(), pid: 2 ** 22 + 7, heartbeatAt: Date.now() }));
+        const third = await acquireInstanceLock(dir, quiet, quiet);
+        third.release();
+    }, 10_000);
+
+    it("lets a newer release take over, and the older one learn it has lost the folder", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "foreman-lock-"));
+        const quiet = () => {};
+        let lost = false;
+        const old = await acquireInstanceLock(dir, () => (lost = true), quiet, { release: "20261201000000" });
+        const fresh = await acquireInstanceLock(dir, quiet, quiet, { release: "20261211000000", takeoverMs: 50 });
+        let restarted: unknown;
+        void acquireInstanceLock(dir, quiet, quiet, { release: "20261201000000" }).then((l) => (restarted = l));
+        await new Promise((r) => setTimeout(r, 300));
+        expect(restarted).toBeUndefined();
+        old.release(); // does nothing: the lock is no longer its own
+        expect(existsSync(join(dir, "foreman.lock"))).toBe(true);
+        expect(lost).toBe(false); // it notices on its next heartbeat, every 10 s
+        fresh.release();
+    }, 10_000);
+});
+
+describe("database backups", () => {
+    it("copies the database into the data folder and keeps the newest copies", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "foreman-backup-"));
+        const db = new DatabaseSync(join(dir, "foreman.db"));
+        db.exec("CREATE TABLE t (v TEXT); INSERT INTO t VALUES ('kept')");
+        for (let i = 0; i < 3; i++) {
+            await backupNow({ db, dataDir: dir, keep: 2 });
+            await new Promise((r) => setTimeout(r, 5));
+        }
+        const copies = readdirSync(join(dir, "backup"));
+        expect(copies).toHaveLength(2);
+        const copy = new DatabaseSync(join(dir, "backup", copies[1]!));
+        expect(copy.prepare("SELECT v FROM t").get()).toEqual({ v: "kept" });
+        copy.close();
+        db.close();
     });
 });

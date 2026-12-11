@@ -31,7 +31,7 @@ export function ConnectionList({ ids, presets: presetIds, addLabel = "Add connec
                 <AddConnection presets={choices} onDone={() => setAdding(false)} cancellable />
             ) : choices.length ? (
                 <div className="row" style={{ gap: 10 }}>
-                    <button className={`btn ${list.length ? "" : "primary"}`} onClick={() => setAdding(true)}>
+                    <button data-edit className={`btn ${list.length ? "" : "primary"}`} onClick={() => setAdding(true)}>
                         {addLabel}
                     </button>
                     {!list.length ? <span className="hint">{empty}</span> : null}
@@ -180,7 +180,7 @@ function ConnectionCard({ connection: c }: { connection: any }) {
                 <span className="tag">{KIND_LABEL[c.kind]}</span>
                 {c.toolName ? <span className="mono hint">tool: {c.toolName}</span> : null}
                 <span className="grow" />
-                <button className="btn sm" disabled={testing} onClick={() => void runTest()}>
+                <button data-edit className="btn sm" disabled={testing} onClick={() => void runTest()}>
                     {testing ? "Testing…" : "Test"}
                 </button>
             </div>
@@ -232,7 +232,7 @@ function ConnectionCard({ connection: c }: { connection: any }) {
                     <span className="hint">{RULE_HINT[c.kind]} Never allowed wins, then ask, then allowed. Anything else follows the agent's autonomy; an agent's own guardrail rules come before these.</span>
                 </div>
                 <div className="row">
-                    <button className="btn primary sm" disabled={busy || !dirty} onClick={() => run(() => rpc("connections.update", { connectionId: c.id, rules: fromText(rules) }), "Rules saved")}>
+                    <button data-edit className="btn primary sm" disabled={busy || !dirty} onClick={() => run(() => rpc("connections.update", { connectionId: c.id, rules: fromText(rules) }), "Rules saved")}>
                         Save rules
                     </button>
                     {dirty ? (
@@ -241,7 +241,7 @@ function ConnectionCard({ connection: c }: { connection: any }) {
                         </button>
                     ) : null}
                     <span className="grow" />
-                    <button
+                    <button data-edit
                         className="btn ghost sm danger"
                         disabled={busy}
                         onClick={() => {

@@ -67,10 +67,10 @@ function Step({ step, offset, total, compact }: { step: TimelineStep; offset: nu
                     <AnswerBox approvalId={approvalId} />
                 ) : approvalId ? (
                     <div className="row" style={{ marginTop: 8 }}>
-                        <button className="btn sm hivis" disabled={busy} onClick={() => decide("approve")}>
+                        <button data-edit className="btn sm hivis" disabled={busy} onClick={() => decide("approve")}>
                             Approve
                         </button>
-                        <button className="btn sm" disabled={busy} onClick={() => decide("deny")}>
+                        <button data-edit className="btn sm" disabled={busy} onClick={() => decide("deny")}>
                             Deny
                         </button>
                     </div>

@@ -9,6 +9,7 @@ export function AnswerBox({ approvalId, autoFocus }: { approvalId: string; autoF
     const send = () => run(() => rpc("approvals.decide", { approvalId, decision: "approve", reason: text.trim() }), "Answer sent");
     return (
         <form
+            data-edit
             className="answer"
             onSubmit={(e) => {
                 e.preventDefault();
@@ -29,7 +30,7 @@ export function AnswerBox({ approvalId, autoFocus }: { approvalId: string; autoF
                 <button className="btn sm hivis" disabled={busy || !text.trim()}>
                     Send answer
                 </button>
-                <button type="button" className="btn sm" disabled={busy} onClick={() => run(() => rpc("approvals.decide", { approvalId, decision: "deny", reason: "No answer available" }), "Told the agent no answer is coming")}>
+                <button data-edit type="button" className="btn sm" disabled={busy} onClick={() => run(() => rpc("approvals.decide", { approvalId, decision: "deny", reason: "No answer available" }), "Told the agent no answer is coming")}>
                     Can't answer
                 </button>
             </div>

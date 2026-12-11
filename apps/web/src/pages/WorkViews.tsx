@@ -517,16 +517,16 @@ function BatchCard({ batch, open, onBoard }: { batch: any; open: boolean; onBoar
                         {open ? "Hide tickets" : "List tickets"}
                     </button>
                     {batch.jql ? (
-                        <button className="btn sm" disabled={busy} onClick={() => run(async () => rpc<any>("batches.refresh", { batchId: batch.id })).then((r) => r && run(async () => r, r.ticketsAdded ? `${r.ticketsAdded} new ticket${r.ticketsAdded === 1 ? "" : "s"} added` : "No new tickets match"))}>
+                        <button data-edit className="btn sm" disabled={busy} onClick={() => run(async () => rpc<any>("batches.refresh", { batchId: batch.id })).then((r) => r && run(async () => r, r.ticketsAdded ? `${r.ticketsAdded} new ticket${r.ticketsAdded === 1 ? "" : "s"} added` : "No new tickets match"))}>
                             Check for new tickets
                         </button>
                     ) : null}
                     {p.failed ? (
-                        <button className="btn sm" disabled={busy} onClick={() => run(() => rpc("batches.retry_failed", { batchId: batch.id }), "Failed tickets queued again")}>
+                        <button data-edit className="btn sm" disabled={busy} onClick={() => run(() => rpc("batches.retry_failed", { batchId: batch.id }), "Failed tickets queued again")}>
                             Retry {p.failed} failed
                         </button>
                     ) : null}
-                    <button className="btn sm ghost danger" disabled={busy} onClick={() => confirm(`Stop tracking “${batch.name}”? Its tickets stay on the board.`) && run(() => rpc("batches.delete", { batchId: batch.id }), "Batch deleted")}>
+                    <button data-edit className="btn sm ghost danger" disabled={busy} onClick={() => confirm(`Stop tracking “${batch.name}”? Its tickets stay on the board.`) && run(() => rpc("batches.delete", { batchId: batch.id }), "Batch deleted")}>
                         Delete
                     </button>
                 </div>
@@ -578,7 +578,7 @@ export function Batches({ batches, agents, openId, onBoard }: { batches: any[] |
                     </div>
                 )}
             </div>
-            <form className="card" onSubmit={create} style={{ alignSelf: "start" }}>
+            <form data-edit className="card" onSubmit={create} style={{ alignSelf: "start" }}>
                 <div className="card-head">
                     <h3>New batch</h3>
                 </div>

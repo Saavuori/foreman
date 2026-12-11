@@ -114,7 +114,7 @@ export function PowerPlatform({ embedded = false }: { embedded?: boolean }) {
                                                     {onList.has(e.id) ? (
                                                         <span className="row" style={{ gap: 8 }}>
                                                             <span title={e.protected}>Protected</span>
-                                                            <button className="btn ghost sm" disabled={busy} onClick={() => protect(e, false)}>
+                                                            <button data-edit className="btn ghost sm" disabled={busy} onClick={() => protect(e, false)}>
                                                                 Unprotect
                                                             </button>
                                                         </span>
@@ -123,7 +123,7 @@ export function PowerPlatform({ embedded = false }: { embedded?: boolean }) {
                                                     ) : (
                                                         <span className="row" style={{ gap: 8 }}>
                                                             <span className="muted">Guardrails</span>
-                                                            <button className="btn sm" disabled={busy} onClick={() => protect(e, true)}>
+                                                            <button data-edit className="btn sm" disabled={busy} onClick={() => protect(e, true)}>
                                                                 Protect
                                                             </button>
                                                         </span>
@@ -169,7 +169,7 @@ export function PowerPlatform({ embedded = false }: { embedded?: boolean }) {
                             <h3>Connection</h3>
                         </div>
                         {conn && s ? (
-                            <form className="card-body stack" onSubmit={save}>
+                            <form data-settings className="card-body stack" onSubmit={save}>
                                 <Field label="Power Platform API" hint="Leave empty to use the practice tenant.">
                                     <input className="input code" value={conn.apiUrl} onChange={(e) => setConn({ ...conn, apiUrl: e.target.value })} placeholder="https://api.powerplatform.com" />
                                 </Field>
@@ -195,7 +195,7 @@ export function PowerPlatform({ embedded = false }: { embedded?: boolean }) {
                                     <button className="btn primary" disabled={busy}>
                                         Save and test
                                     </button>
-                                    <button type="button" className="btn" disabled={busy} onClick={async () => setTest((await run(() => rpc<any>("powerplatform.test"))) ?? null)}>
+                                    <button data-edit type="button" className="btn" disabled={busy} onClick={async () => setTest((await run(() => rpc<any>("powerplatform.test"))) ?? null)}>
                                         Test
                                     </button>
                                 </div>
@@ -221,10 +221,10 @@ export function PowerPlatform({ embedded = false }: { embedded?: boolean }) {
                             <div className="card-body stack">
                                 <span className="hint">Protected environments refuse every change, whatever an agent's guardrails say. A backup is still allowed: it changes nothing in the environment.</span>
                                 <div className="row wrap" style={{ gap: 6 }}>
-                                    <button type="button" className="chip" aria-pressed={s.protectProduction} disabled={busy} onClick={() => void configure({ protectProduction: !s.protectProduction }, s.protectProduction ? "Production is no longer protected" : "Production is protected")}>
+                                    <button data-settings type="button" className="chip" aria-pressed={s.protectProduction} disabled={busy} onClick={() => void configure({ protectProduction: !s.protectProduction }, s.protectProduction ? "Production is no longer protected" : "Production is protected")}>
                                         All production environments
                                     </button>
-                                    <button type="button" className="chip" aria-pressed={s.protectDefault} disabled={busy} onClick={() => void configure({ protectDefault: !s.protectDefault }, s.protectDefault ? "The default environment is no longer protected" : "The default environment is protected")}>
+                                    <button data-settings type="button" className="chip" aria-pressed={s.protectDefault} disabled={busy} onClick={() => void configure({ protectDefault: !s.protectDefault }, s.protectDefault ? "The default environment is no longer protected" : "The default environment is protected")}>
                                         The default environment
                                     </button>
                                 </div>

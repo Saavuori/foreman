@@ -56,7 +56,7 @@ export function JiraSettings() {
                             {jira ? <span className="tag">{jira.usingMock ? "Built-in mock" : jira.flavor === "datacenter" ? "Data Center" : "Jira Cloud"}</span> : null}
                         </div>
                         {conn && jira ? (
-                            <form className="card-body stack" onSubmit={saveConnection}>
+                            <form data-settings className="card-body stack" onSubmit={saveConnection}>
                                 <Field label="Jira site" hint="Leave empty to use the built-in mock Jira.">
                                     <input className="input code" value={conn.baseUrl} onChange={(e) => setConn({ ...conn, baseUrl: e.target.value, type: !conn.baseUrl && jira.usingMock && conn.type === "none" ? "basic" : conn.type })} placeholder="https://your-team.atlassian.net" />
                                 </Field>
@@ -86,7 +86,7 @@ export function JiraSettings() {
                                     <button className="btn primary" disabled={busy}>
                                         Save and test
                                     </button>
-                                    <button type="button" className="btn" disabled={busy} onClick={async () => setTest((await run(() => rpc<any>("jira.test"))) ?? null)}>
+                                    <button data-edit type="button" className="btn" disabled={busy} onClick={async () => setTest((await run(() => rpc<any>("jira.test"))) ?? null)}>
                                         Test
                                     </button>
                                 </div>
@@ -104,6 +104,7 @@ export function JiraSettings() {
                         </div>
                         {form && jira ? (
                             <form
+                                data-settings
                                 className="card-body stack"
                                 onSubmit={(e) => {
                                     e.preventDefault();
@@ -128,7 +129,7 @@ export function JiraSettings() {
                                     <button className="btn primary" disabled={busy}>
                                         Save
                                     </button>
-                                    <button type="button" className={`btn ${jira.enabled ? "" : "hivis"}`} disabled={busy} onClick={() => run(() => rpc("jira.configure", { enabled: !jira.enabled }), jira.enabled ? "Intake paused" : "Intake on")}>
+                                    <button data-edit type="button" className={`btn ${jira.enabled ? "" : "hivis"}`} disabled={busy} onClick={() => run(() => rpc("jira.configure", { enabled: !jira.enabled }), jira.enabled ? "Intake paused" : "Intake on")}>
                                         {jira.enabled ? "Pause intake" : "Turn intake on"}
                                     </button>
                                 </div>
@@ -144,7 +145,7 @@ export function JiraSettings() {
                             <h3>Updates to tickets</h3>
                             <span className="grow" />
                             {wb ? (
-                                <button className={`btn sm ${wb.enabled ? "" : "hivis"}`} disabled={busy} onClick={() => saveWriteBack({ enabled: !wb.enabled })}>
+                                <button data-edit className={`btn sm ${wb.enabled ? "" : "hivis"}`} disabled={busy} onClick={() => saveWriteBack({ enabled: !wb.enabled })}>
                                     {wb.enabled ? "Turn off" : "Turn on"}
                                 </button>
                             ) : null}
@@ -156,13 +157,14 @@ export function JiraSettings() {
                                     <span className="label">Comment when</span>
                                     <div className="row wrap" style={{ gap: 6 }}>
                                         {([["commentOnStart", "work starts"], ["commentOnQuestion", "an agent asks"], ["commentOnDone", "it finishes"], ["commentOnFailed", "it fails"]] as const).map(([key, label]) => (
-                                            <button key={key} type="button" className="chip" aria-pressed={wb[key]} disabled={busy} onClick={() => saveWriteBack({ [key]: !wb[key] })}>
+                                            <button data-settings key={key} type="button" className="chip" aria-pressed={wb[key]} disabled={busy} onClick={() => saveWriteBack({ [key]: !wb[key] })}>
                                                 {label}
                                             </button>
                                         ))}
                                     </div>
                                 </div>
                                 <form
+                                    data-settings
                                     className="stack"
                                     onSubmit={(e) => {
                                         e.preventDefault();
@@ -215,11 +217,17 @@ export function JiraSettings() {
                             <div className="card-body stack">
                                 <span className="hint">Give this address to Jira as a webhook (or an Automation rule's “Send web request”) for issue created and updated. Each call makes Foreman check Jira at once instead of at the next poll; the filter above still decides what is taken. Jira must be able to reach Foreman.</span>
                                 <div className="row" style={{ gap: 8 }}>
-                                    <code className="mono truncate grow" style={{ fontSize: 12.5 }} title="The end of the address is a secret">
-                                        {hook.data.url.replace(/[^/]+$/, (s: string) => `••••${s.slice(-4)}`)}
-                                    </code>
-                                    <CopyButton text={hook.data.url} label="Copy address" />
-                                    <button className="btn sm ghost danger" disabled={busy} onClick={() => confirm("Make a new address? The current one stops working at once, so Jira must be given the new one.") && run(() => rpc("jira.rotate_webhook").then(hook.reload), "New address made")}>
+                                    {hook.data.url ? (
+                                        <>
+                                            <code className="mono truncate grow" style={{ fontSize: 12.5 }} title="The end of the address is a secret">
+                                                {hook.data.url.replace(/[^/]+$/, (s: string) => `••••${s.slice(-4)}`)}
+                                            </code>
+                                            <CopyButton text={hook.data.url} label="Copy address" />
+                                        </>
+                                    ) : (
+                                        <span className="muted grow">The address contains a secret, so only Foreman editors can see it.</span>
+                                    )}
+                                    <button data-edit className="btn sm ghost danger" disabled={busy} onClick={() => confirm("Make a new address? The current one stops working at once, so Jira must be given the new one.") && run(() => rpc("jira.rotate_webhook").then(hook.reload), "New address made")}>
                                         Replace
                                     </button>
                                 </div>
@@ -243,6 +251,7 @@ export function JiraSettings() {
                                 </span>
                             </div>
                             <form
+                                data-settings
                                 className="card-body stack"
                                 onSubmit={async (e) => {
                                     e.preventDefault();

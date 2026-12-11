@@ -592,3 +592,45 @@ describe("power platform", () => {
         await f.stop();
     });
 });
+
+describe("view-only access", () => {
+    const viewer: Actor = { kind: "user", id: "Viv Viewer · 00000000-0000-0000-0000-0000000000v1", canEdit: false };
+
+    it("lets a viewer call exactly the viewable capabilities, and audits refusals", async () => {
+        const { f, call } = boot();
+        const { agent } = await call("agents.create", { name: "Watched" });
+        await call("triggers.create", { agentId: agent.id, name: "hook", config: { kind: "webhook" }, promptTemplate: "Go" });
+        const caps = f.registry.describe();
+        expect(caps.filter((c) => c.viewable).every((c) => c.readOnly)).toBe(true);
+        expect(caps.find((c) => c.name === "runs.wait")!.viewable).toBe(false);
+        expect(caps.find((c) => c.name === "work.list")!.viewable).toBe(true);
+
+        for (const cap of caps.filter((c) => !c.viewable)) {
+            await expect(f.registry.invoke(cap.name, {}, viewer), cap.name).rejects.toMatchObject({ code: "forbidden" });
+        }
+        await expect(f.registry.invoke("agents.list", {}, viewer)).resolves.toHaveLength(1);
+        await expect(f.registry.invoke("agents.create", { name: "Nope" }, viewer)).rejects.toThrow(/view-only access/);
+
+        const refused = f.store.listAudit(500).filter((a: any) => a.actor === `user:${viewer.id}`);
+        expect(refused.length).toBe(caps.filter((c) => !c.viewable).length + 1);
+        expect(refused.every((a: any) => !a.ok)).toBe(true);
+        await f.stop();
+    });
+
+    it("hides webhook secrets from a viewer and says who is calling", async () => {
+        const { f, call } = boot();
+        const { agent } = await call("agents.create", { name: "Hooked" });
+        await call("triggers.create", { agentId: agent.id, name: "hook", config: { kind: "webhook" }, promptTemplate: "Go" });
+        const [mine] = await call("triggers.list", { agentId: agent.id });
+        expect(mine.webhookUrl).toMatch(/\/hooks\//);
+        const [theirs] = (await f.registry.invoke("triggers.list", { agentId: agent.id }, viewer)) as any[];
+        expect(theirs.webhookUrl).toBeNull();
+        expect(theirs.secret).toBe("");
+        expect(((await f.registry.invoke("jira.webhook", {}, viewer)) as any).url).toBeNull();
+        expect((await call("jira.webhook")).url).toMatch(/\/hooks\/jira\//);
+
+        expect(await f.registry.invoke("system.whoami", {}, viewer)).toMatchObject({ name: "Viv Viewer", canEdit: false, signOutUrl: null });
+        expect(await call("system.whoami")).toMatchObject({ actor: "user:test", canEdit: true });
+        await f.stop();
+    });
+});

@@ -14,7 +14,7 @@ export function Agents() {
                     <h1>Agents</h1>
                     <p>Each agent is a versioned job description: instructions, tools, guardrails and a budget.</p>
                 </div>
-                <a className="btn primary" href="#/agents/new">
+                <a data-edit className="btn primary" href="#/agents/new">
                     New agent
                 </a>
             </header>
@@ -62,7 +62,7 @@ export function Agents() {
                     <Empty title="No agents yet">
                         Start from a ready-made agent in a few clicks, or ask an MCP client to call <span className="mono">agents_create</span>.
                         <br />
-                        <a className="btn primary" href="#/agents/new">
+                        <a data-edit className="btn primary" href="#/agents/new">
                             New agent
                         </a>
                     </Empty>

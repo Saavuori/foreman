@@ -217,6 +217,35 @@ select {
     border-color: var(--line-strong);
     color: var(--ink);
 }
+.whoami {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 0 6px;
+    min-width: 0;
+}
+.signout {
+    color: var(--ink-2);
+    white-space: nowrap;
+}
+/* View-only people see everything but the controls that change things. The server refuses those
+   calls anyway; this keeps buttons that would only fail out of sight. */
+.view-only [data-edit] {
+    display: none !important;
+}
+/* Settings stay readable for viewers but cannot be changed or submitted. */
+.view-only [data-settings] {
+    pointer-events: none;
+}
+.view-only [data-settings] :is(button:not([type]), button[type="submit"]) {
+    display: none;
+}
+fieldset.plain {
+    border: 0;
+    padding: 0;
+    margin: 0;
+    min-width: 0;
+}
 .main {
     overflow: auto;
     min-width: 0;

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { CapabilityError, defineCapability, actorLabel, type Ctx } from "../registry.ts";
+import { CapabilityError, defineCapability, actorLabel, isViewer, type Ctx } from "../registry.ts";
 import { DEFAULT_TICKET_PROMPT, JiraAuth, JiraSettings, JiraWriteBack, RoutingMatch, Ticket, WorkState, type WorkItem } from "../schemas.ts";
 import { ruleMatches } from "../work.ts";
 import { requireAgent } from "./agents.ts";
@@ -233,8 +233,9 @@ export const workCapabilities = [
     defineCapability({
         name: "jira.test",
         title: "Test the Jira connection",
-        description: "Ask Jira who the configured credentials belong to. Changes nothing. Use it after setting the site or token.",
+        description: "Ask Jira who the configured credentials belong to. Changes nothing. Use it after setting the site or token. Editors only, since it calls Jira with Foreman's credentials.",
         readOnly: true,
+        editorOnly: true,
         input: z.object({}),
         handler: (ctx) => ctx.work.testConnection(),
     }),
@@ -260,10 +261,10 @@ export const workCapabilities = [
         name: "jira.webhook",
         title: "Jira webhook address",
         description:
-            "The address to give Jira (a webhook, or an Automation rule's \"Send web request\") for instant pickup instead of waiting for the next poll. A call to it makes Foreman check Jira straight away; the intake filter still decides which tickets are taken. The address contains a secret. Needs Foreman to be reachable from Jira.",
+            "The address to give Jira (a webhook, or an Automation rule's \"Send web request\") for instant pickup instead of waiting for the next poll. A call to it makes Foreman check Jira straight away; the intake filter still decides which tickets are taken. The address contains a secret, so for a view-only caller url is null. Needs Foreman to be reachable from Jira.",
         readOnly: true,
         input: z.object({}),
-        handler: (ctx) => ({ url: ctx.work.webhookUrl(), received: ctx.work.webhook.received, lastReceivedAt: ctx.work.webhook.lastAt, mockSendsWebhooks: !!ctx.mockJira.webhookUrl }),
+        handler: (ctx) => ({ url: isViewer(ctx.actor) ? null : ctx.work.webhookUrl(), received: ctx.work.webhook.received, lastReceivedAt: ctx.work.webhook.lastAt, mockSendsWebhooks: !!ctx.mockJira.webhookUrl }),
     }),
     defineCapability({
         name: "jira.rotate_webhook",
